@@ -518,7 +518,7 @@ pub fn is_v2(v: &Value) -> bool {
 }
 
 /// Map a legacy action path to our action name.
-fn v2_action(step: usize, a: &Value, notes: &mut Vec<String>) -> Result<Option<String>> {
+fn v2_action(step: usize, a: &Value, advanced: &Value, notes: &mut Vec<String>) -> Result<Option<String>> {
     if a.is_null() {
         return Ok(None);
     }
@@ -529,7 +529,7 @@ fn v2_action(step: usize, a: &Value, notes: &mut Vec<String>) -> Result<Option<S
     let ids: Vec<u64> = arr[1..].iter().filter_map(|x| x.as_u64()).collect();
     let params: Vec<&Value> = arr[1..].iter().filter(|x| !x.is_u64()).collect();
     let tag = || params.first().and_then(|p| p.as_str()).map(str::to_lowercase);
-    let unsupported = || anyhow!("step {step}: Craft of Exile method {a} is not supported yet (basic currency and harvest only)");
+    let unsupported = || anyhow!("step {step}: Craft of Exile method {a} is not supported yet (basic currency, harvest and bench crafts only)");
     let name = match ids.as_slice() {
         [2, 3] => "transmutation".to_string(),
         [2, 4] => "alteration".into(),
@@ -541,6 +541,18 @@ fn v2_action(step: usize, a: &Value, notes: &mut Vec<String>) -> Result<Option<S
         [2, 19] => "annulment".into(),
         [2, 20] => "scouring".into(),
         [2, 21] => "divine".into(),
+        // Crafting bench: the craft is in `advanced.benchcraft` (exported with the mod's key).
+        [101] => {
+            let b = &advanced["benchcraft"];
+            if b["enchant"].as_str().is_some() {
+                bail!("step {step}: bench enchants are not supported yet");
+            }
+            if b["tags"].as_array().is_some_and(|t| t.iter().any(|t| t.as_str() == Some("scour_crafting_option"))) {
+                return Ok(Some("remove_crafted".into()));
+            }
+            let m = b["mod"].as_str().ok_or_else(|| anyhow!("step {step}: bench step without a selected craft"))?;
+            return Ok(Some(format!("bench:{m}")));
+        }
         [57, 61] => format!("harvest_reforge_{}", tag().ok_or_else(unsupported)?),
         [57, 58] => format!("harvest_augment_{}", tag().ok_or_else(unsupported)?),
         [57, 59] => {
@@ -589,11 +601,26 @@ fn v2_element(step: usize, e: &Value, pool: &Pool, db: &Db, notes: &mut Vec<Stri
             }
         };
     }
-    // Mod element: legacy.id is the RePoE mod group.
+    // Mod element: legacy.id is the key (RePoE id) of one mod of Craft of Exile's mod
+    // group, i.e. any tier of that mod's type. Older exports may carry a group name.
     let Some(group) = e["legacy"]["id"].as_str() else {
         notes.push(format!("step {step}: mod condition {id} has no RePoE id; treated as never true"));
         return json!({ "always": false });
     };
+    if let Some(&mi) = db.mod_index.get(group) {
+        let ty = db.mods[mi as usize].mod_type;
+        if pool.mods.iter().any(|pm| pm.mod_type == ty && !pm.crafted) {
+            let mut m = Map::new();
+            m.insert("type".into(), json!(db.types.name(ty)));
+            if tier > 0 {
+                m.insert("tier".into(), json!({ "max": tier }));
+            }
+            if e["state"].as_array().is_some_and(|s| s.iter().any(|x| x == "fractured")) {
+                m.insert("fractured".into(), json!(true));
+            }
+            return json!({ "has": Value::Object(m) });
+        }
+    }
     let Some(gid) = db.groups.get(group) else {
         notes.push(format!("step {step}: unknown mod group \"{group}\"; treated as never true"));
         return json!({ "always": false });
@@ -712,7 +739,7 @@ pub fn import_v2(db: &Db, text: &str) -> Result<Imported> {
     for (k, s) in steps.iter().enumerate() {
         let step = k + 1;
         let me = name_of[&id_str(&s["id"]).unwrap_or_default()].clone();
-        let action = v2_action(step, &s["action"], &mut notes)?;
+        let action = v2_action(step, &s["action"], &s["advanced"], &mut notes)?;
 
         // Routes in priority order.
         let mut routes: Vec<(u64, String, Option<Value>, String)> = Vec::new(); // (priority, target, cond, label)

@@ -51,6 +51,9 @@ struct Bucket {
 
 pub fn probability(pool: &Pool, start: &Item, cur: Currency, cond: &CCond) -> Result<CalcResult> {
     currency::check(cur, pool, start).map_err(|e| anyhow!("{cur} cannot be applied: {e}"))?;
+    if start.flags != 0 {
+        bail!("calc does not support items with meta-crafts; use `sim`");
+    }
     if cond.uses_stat_sum() {
         bail!("calc does not support `stat` (summed) conditions yet; use `sim` or per-mod `values`");
     }
@@ -60,7 +63,7 @@ pub fn probability(pool: &Pool, start: &Item, cur: Currency, cond: &CCond) -> Re
     match cur {
         Currency::Scouring => {
             let mut it = *start;
-            currency::scour(pool, &mut it);
+            currency::scour(pool, &mut it, &mut crate::rng::Rng::seed(0));
             return Ok(exact(as_f(cond.eval(pool, &it))));
         }
         Currency::Annulment => {

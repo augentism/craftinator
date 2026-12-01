@@ -178,6 +178,10 @@ pub struct Db {
     pub influence_tags: HashMap<String, Vec<(Influence, u32)>>,
     /// Cluster jewel enchants, by base item name (e.g. "Large Cluster Jewel").
     pub clusters: HashMap<String, Vec<ClusterSkill>>,
+    /// Crafting bench options that add an explicit mod.
+    pub bench: Vec<BenchCraft>,
+    /// Cost of the bench option that removes crafted mods, and the classes it applies to.
+    pub bench_remove: Option<BenchCraft>,
 }
 
 // ---------------------------------------------------------------- raw JSON
@@ -263,6 +267,9 @@ impl Db {
         // Optional: older checkouts may not have it.
         if let Ok(text) = std::fs::read_to_string(dir.join("cluster_jewels.json")) {
             db.load_clusters(&text)?;
+        }
+        if let Ok(text) = std::fs::read_to_string(dir.join("crafting_bench_options.json")) {
+            db.load_bench(&text)?;
         }
         Ok(db)
     }
@@ -422,4 +429,59 @@ struct RawCluster {
     name: String,
     #[serde(default)]
     passive_skills: Vec<RawClusterSkill>,
+}
+
+/// One crafting bench option.
+#[derive(Debug, Clone)]
+pub struct BenchCraft {
+    /// Index into `Db::mods` of the mod it adds (unused for the remove option).
+    pub def: u32,
+    pub item_classes: Vec<String>,
+    /// (currency name, amount), e.g. ("Divine Orb", 2).
+    pub cost: Vec<(String, u32)>,
+}
+
+#[derive(Deserialize)]
+struct RawBenchActions {
+    #[serde(default)]
+    add_explicit_mod: Option<String>,
+    #[serde(default)]
+    remove_crafted_mods: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct RawBench {
+    actions: RawBenchActions,
+    #[serde(default)]
+    cost: HashMap<String, u32>,
+    #[serde(default)]
+    item_classes: Vec<String>,
+}
+
+impl Db {
+    /// Load `crafting_bench_options.json`: mod crafts and the remove-crafted-mods option.
+    pub fn load_bench(&mut self, json: &str) -> Result<()> {
+        let raw: Vec<RawBench> = serde_json::from_str(json).context("parsing crafting_bench_options.json")?;
+        let names: HashMap<&str, &str> = self.bases.iter().map(|b| (b.id.as_str(), b.name.as_str())).collect();
+        let mut bench = Vec::new();
+        let mut remove = None;
+        for r in raw {
+            let mut cost: Vec<(String, u32)> = r
+                .cost
+                .iter()
+                .map(|(id, &n)| (names.get(id.as_str()).map_or_else(|| id.clone(), |s| s.to_string()), n))
+                .collect();
+            cost.sort();
+            if r.actions.remove_crafted_mods == Some(true) {
+                remove = Some(BenchCraft { def: u32::MAX, item_classes: r.item_classes, cost });
+            } else if let Some(id) = r.actions.add_explicit_mod {
+                if let Some(&def) = self.mod_index.get(&id) {
+                    bench.push(BenchCraft { def, item_classes: r.item_classes, cost });
+                }
+            }
+        }
+        self.bench = bench;
+        self.bench_remove = remove;
+        Ok(())
+    }
 }

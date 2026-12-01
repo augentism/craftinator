@@ -131,7 +131,7 @@ pub fn check(c: Currency, pool: &Pool, item: &Item) -> ApplyResult {
         Currency::Annulment => {
             if item.rarity == Rarity::Normal {
                 Err("item must be magic or rare")
-            } else if item.mods().iter().all(|m| m.fractured) {
+            } else if removable_sure(pool, item) == 0 {
                 Err("no removable mod")
             } else {
                 Ok(())
@@ -149,7 +149,7 @@ pub fn apply(c: Currency, pool: &Pool, item: &mut Item, rng: &mut Rng) -> ApplyR
             fill_to(pool, item, rng, &pool.rules.magic_mod_count);
         }
         Currency::Alteration => {
-            item.clear_unfractured(pool);
+            item.clear_changeable(pool, rng, true);
             fill_to(pool, item, rng, &pool.rules.magic_mod_count);
         }
         Currency::Augmentation | Currency::Exalted => {
@@ -166,32 +166,19 @@ pub fn apply(c: Currency, pool: &Pool, item: &mut Item, rng: &mut Rng) -> ApplyR
             fill_to(pool, item, rng, pool.rare_mod_count());
         }
         Currency::Chaos => {
-            item.clear_unfractured(pool);
+            item.clear_changeable(pool, rng, true);
             fill_to(pool, item, rng, pool.rare_mod_count());
         }
-        Currency::Scouring => scour(pool, item),
+        Currency::Scouring => scour(pool, item, rng),
         Currency::Annulment => {
-            let removable = item.mods().iter().filter(|m| !m.fractured).count();
-            let mut k = rng.below(removable as u64) as usize;
-            let idx = item
-                .mods()
-                .iter()
-                .position(|m| {
-                    if m.fractured {
-                        return false;
-                    }
-                    if k == 0 {
-                        return true;
-                    }
-                    k -= 1;
-                    false
-                })
-                .expect("removable mod exists");
-            item.remove_at(idx, pool);
+            if !annul(pool, item, rng) {
+                return Err("every mod is protected");
+            }
         }
         Currency::Divine => {
-            for m in item.mods_mut() {
-                if !m.fractured {
+            let locked = item.protected(pool, rng, false);
+            for (i, m) in item.mods_mut().iter_mut().enumerate() {
+                if !m.fractured && locked >> i & 1 == 0 {
                     reroll_values(pool, m, rng);
                 }
             }
@@ -200,9 +187,10 @@ pub fn apply(c: Currency, pool: &Pool, item: &mut Item, rng: &mut Rng) -> ApplyR
     Ok(())
 }
 
-/// Remove all non-fractured mods. With no mods left the item becomes normal.
-pub fn scour(pool: &Pool, item: &mut Item) {
-    item.clear_unfractured(pool);
+/// Remove all mods except fractured and meta-craft protected ones. With no mods
+/// left the item becomes normal.
+pub fn scour(pool: &Pool, item: &mut Item, rng: &mut Rng) {
+    item.clear_changeable(pool, rng, true);
     if item.is_empty() {
         item.rarity = Rarity::Normal;
     }
@@ -237,7 +225,7 @@ pub fn add_random_mod(pool: &Pool, item: &mut Item, rng: &mut Rng) -> bool {
             Affix::Prefix => open_p,
             Affix::Suffix => open_s,
         };
-        if !open || pm.blocked_by(&item.groups) {
+        if !open || pm.blocked_by(&item.groups) || meta_blocks(pool, item, i) {
             0
         } else {
             w as u64
@@ -282,7 +270,7 @@ pub fn add_random_mod_weighted(pool: &Pool, item: &mut Item, rng: &mut Rng, mult
             Affix::Prefix => open_p,
             Affix::Suffix => open_s,
         };
-        if !open || pm.blocked_by(&item.groups) {
+        if !open || pm.blocked_by(&item.groups) || meta_blocks(pool, item, i) {
             0.0
         } else {
             w as f64 * mult(i)
@@ -309,4 +297,40 @@ pub fn add_random_mod_weighted(pool: &Pool, item: &mut Item, rng: &mut Rng, mult
     let rm = roll_mod(pool, pick as u16, rng);
     item.push(pool, rm);
     true
+}
+
+/// Mods annulment can certainly pick: not fractured and not on a locked side.
+fn removable_sure(pool: &Pool, item: &Item) -> usize {
+    let mut rng = Rng::seed(0); // unused: no partial protection
+    let locked = item.protected(pool, &mut rng, false);
+    (0..item.len()).filter(|&i| !item.mods()[i].fractured && locked >> i & 1 == 0).count()
+}
+
+/// Remove one random mod that isn't fractured or protected by a meta-craft
+/// (Craft of Exile `getRemovableModifiers`). Returns false if none could be removed.
+pub fn annul(pool: &Pool, item: &mut Item, rng: &mut Rng) -> bool {
+    annul_among(pool, item, rng, item.len())
+}
+
+/// `annul`, choosing only among the first `upto` mods.
+pub fn annul_among(pool: &Pool, item: &mut Item, rng: &mut Rng, upto: usize) -> bool {
+    let protected = item.protected(pool, rng, true);
+    let removable: Vec<usize> =
+        (0..upto).filter(|&i| !item.mods()[i].fractured && protected >> i & 1 == 0).collect();
+    if removable.is_empty() {
+        return false;
+    }
+    let k = removable[rng.below(removable.len() as u64) as usize];
+    item.remove_at(k, pool);
+    true
+}
+
+/// Whether a meta-craft on the item ("Cannot roll Attack/Caster Modifiers") blocks pool mod `i`.
+#[inline]
+pub fn meta_blocks(pool: &Pool, item: &Item, i: usize) -> bool {
+    use crate::action::HarvestType;
+    use crate::pool::meta;
+    let h = pool.mods[i].htags;
+    (item.flags & meta::NO_ATTACK != 0 && h & HarvestType::Attack.bit() != 0)
+        || (item.flags & meta::NO_CASTER != 0 && h & HarvestType::Caster.bit() != 0)
 }

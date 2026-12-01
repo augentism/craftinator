@@ -193,10 +193,21 @@ pub const AUGMENT_TYPES: [HarvestType; 11] = [
 pub enum Action {
     Orb(Currency),
     Harvest(Harvest),
+    /// A crafting bench mod: slot into `Pool::bench_slots`, which the strategy fills
+    /// from `"bench:<ModId>"` names.
+    Bench(u8),
+    /// Crafting bench: remove all crafted mods.
+    RemoveCrafted,
 }
 
-/// Number of distinct actions (orbs + harvest crafts): size of usage/price arrays.
-pub const N_ACTIONS: usize = N_CURRENCY + 16 + 16 + 4 + 6 + 5 + AUGMENT_TYPES.len();
+/// Bench crafts one strategy can use.
+pub const MAX_BENCH: usize = 16;
+
+const N_HARVEST: usize = 16 + 16 + 4 + 6 + 5 + AUGMENT_TYPES.len();
+const BENCH_BASE: usize = N_CURRENCY + N_HARVEST;
+
+/// Number of distinct actions (orbs, harvest crafts, bench slots): size of usage/price arrays.
+pub const N_ACTIONS: usize = BENCH_BASE + MAX_BENCH + 1;
 
 const RESIST_PAIRS: [(Element, Element); 6] = [
     (Element::Fire, Element::Cold),
@@ -227,12 +238,18 @@ impl Action {
                         }
                     }
             }
+            Action::Bench(k) => BENCH_BASE + k as usize,
+            Action::RemoveCrafted => BENCH_BASE + MAX_BENCH,
         }
     }
 
     pub fn from_index(i: usize) -> Action {
         if i < N_CURRENCY {
             return Action::Orb(Currency::ALL[i]);
+        }
+        if i >= BENCH_BASE {
+            let k = i - BENCH_BASE;
+            return if k < MAX_BENCH { Action::Bench(k as u8) } else { Action::RemoveCrafted };
         }
         let k = i - N_CURRENCY;
         Action::Harvest(match k {
@@ -280,6 +297,9 @@ impl Action {
                 },
                 Harvest::Augment(t) => format!("harvest_augment_{}", t.key()),
             },
+            // Strategies name bench crafts "bench:<ModId>" (see `Strategy::action_name`).
+            Action::Bench(k) => format!("bench_{k}"),
+            Action::RemoveCrafted => "remove_crafted".into(),
         }
     }
 
@@ -308,6 +328,8 @@ impl Action {
                 }
                 Harvest::Augment(t) => format!("Augment {} (add, remove another)", t.label()),
             },
+            Action::Bench(k) => format!("Bench craft #{k}"),
+            Action::RemoveCrafted => "Remove crafted mods".into(),
         }
     }
 
@@ -320,6 +342,7 @@ impl Action {
             Action::Harvest(Harvest::Resist(..)) => "Harvest: change resistance",
             Action::Harvest(Harvest::Augment(_)) => "Harvest: Augment (needs Sacred Lifeforce)",
             Action::Harvest(_) => "Harvest: legacy (not in current game data)",
+            Action::Bench(_) | Action::RemoveCrafted => "Crafting bench",
         }
     }
 }
@@ -358,6 +381,16 @@ impl<'de> Deserialize<'de> for Action {
 pub fn check(a: Action, pool: &Pool, item: &Item) -> ApplyResult {
     match a {
         Action::Orb(c) => currency::check(c, pool, item),
+        Action::Bench(k) => bench_check(pool, item, k),
+        Action::RemoveCrafted => {
+            if pool.bench_remove.is_none() {
+                Err("the bench can't remove crafted mods from this item")
+            } else if item.n_crafted == 0 {
+                Err("no crafted mod to remove")
+            } else {
+                Ok(())
+            }
+        }
         Action::Harvest(h) => match h {
             Harvest::HighTier(t) => {
                 let (from, _, _) = t.spec();
@@ -382,9 +415,15 @@ pub fn check(a: Action, pool: &Pool, item: &Item) -> ApplyResult {
 
 /// Apply an action. On error the item is unchanged.
 pub fn apply(a: Action, pool: &Pool, item: &mut Item, rng: &mut Rng) -> ApplyResult {
-    let Action::Harvest(h) = a else {
-        let Action::Orb(c) = a else { unreachable!() };
-        return currency::apply(c, pool, item, rng);
+    let h = match a {
+        Action::Harvest(h) => h,
+        Action::Orb(c) => return currency::apply(c, pool, item, rng),
+        Action::Bench(k) => return bench_apply(pool, item, rng, k),
+        Action::RemoveCrafted => {
+            check(a, pool, item)?;
+            item.retain(pool, |m| !pool.mods[m.pm as usize].crafted);
+            return Ok(());
+        }
     };
     check(a, pool, item)?;
     let count_dist = |item: &Item| -> &[(u8, u32)] {
@@ -397,7 +436,7 @@ pub fn apply(a: Action, pool: &Pool, item: &mut Item, rng: &mut Rng) -> ApplyRes
     match h {
         Harvest::Reforge(t) | Harvest::ReforgePlus(t) => {
             let mut it = *item;
-            it.clear_unfractured(pool);
+            it.clear_changeable(pool, rng, true);
             // "Reforge a Rare item": the result is always rare (Craft of Exile beta).
             it.rarity = Rarity::Rare;
             let n = rng.weighted(count_dist(&it)) as usize;
@@ -440,7 +479,7 @@ pub fn apply(a: Action, pool: &Pool, item: &mut Item, rng: &mut Rng) -> ApplyRes
             // A normal rare reroll (random mod count), with old mod types re-weighted
             // (Craft of Exile beta; the classic simulator kept the old mod count).
             let mut it = *item;
-            it.clear_unfractured(pool);
+            it.clear_changeable(pool, rng, false);
             it.rarity = Rarity::Rare;
             let n = rng.weighted(pool.rare_mod_count()) as usize;
             while it.len() < n {
@@ -493,13 +532,10 @@ pub fn apply(a: Action, pool: &Pool, item: &mut Item, rng: &mut Rng) -> ApplyRes
             if !add_random_mod_weighted(pool, &mut it, rng, |i| (pool.mods[i].htags & t.bit() != 0) as u8 as f64) {
                 return Err("no room for a mod of that type");
             }
-            // Remove another random non-fractured mod (not the one just added).
-            let removable: Vec<usize> = (0..before).filter(|&k| !it.mods()[k].fractured).collect();
-            if removable.is_empty() {
+            // Annul another mod (not the one just added), respecting meta-crafts.
+            if !currency::annul_among(pool, &mut it, rng, before) {
                 return Err("no other mod to remove");
             }
-            let k = removable[rng.below(removable.len() as u64) as usize];
-            it.remove_at(k, pool);
             *item = it;
         }
         Harvest::HighTier(t) => {
@@ -537,6 +573,72 @@ impl Element {
     pub fn resist_type(self) -> &'static str {
         self.mod_type()
     }
+}
+
+
+/// Crafting bench rules, as in Craft of Exile: one crafted mod (three with
+/// "Can have up to 3 Crafted Modifiers"); with the limit at one, an existing crafted
+/// mod is removed first. A normal item becomes magic. Fails without room on the
+/// mod's side or when the mod conflicts with one on the item.
+fn bench_check(pool: &Pool, item: &Item, k: u8) -> ApplyResult {
+    let Some(&pm) = pool.bench_slots.get(k as usize) else {
+        return Err("unknown bench craft");
+    };
+    let mut it = *item;
+    bench_prepare(pool, &mut it)?;
+    bench_room(pool, &it, pm)
+}
+
+fn bench_limit(item: &Item) -> u8 {
+    if item.flags & crate::pool::meta::MULTIMOD != 0 {
+        3
+    } else {
+        1
+    }
+}
+
+/// Whether applying a bench craft to `item` first removes its crafted mod
+/// (charged as a "remove crafted mods" craft).
+pub fn bench_replaces(item: &Item) -> bool {
+    bench_limit(item) == 1 && item.n_crafted > 0
+}
+
+fn bench_prepare(pool: &Pool, it: &mut Item) -> ApplyResult {
+    if bench_replaces(it) {
+        it.retain(pool, |m| !pool.mods[m.pm as usize].crafted);
+    }
+    if it.n_crafted >= bench_limit(it) {
+        return Err("item already has the maximum number of crafted mods");
+    }
+    if it.rarity == Rarity::Normal {
+        it.rarity = Rarity::Magic;
+    }
+    Ok(())
+}
+
+fn bench_room(pool: &Pool, it: &Item, pm: u16) -> ApplyResult {
+    let m = &pool.mods[pm as usize];
+    let open = match m.affix {
+        craft_data::Affix::Prefix => it.open_prefixes(pool),
+        craft_data::Affix::Suffix => it.open_suffixes(pool),
+    };
+    if open == 0 {
+        return Err("no room for the crafted mod");
+    }
+    if m.blocked_by(&it.groups) {
+        return Err("the crafted mod conflicts with a mod on the item");
+    }
+    Ok(())
+}
+
+fn bench_apply(pool: &Pool, item: &mut Item, rng: &mut Rng, k: u8) -> ApplyResult {
+    let &pm = pool.bench_slots.get(k as usize).ok_or("unknown bench craft")?;
+    let mut it = *item;
+    bench_prepare(pool, &mut it)?;
+    bench_room(pool, &it, pm)?;
+    it.push(pool, roll_mod(pool, pm, rng));
+    *item = it;
+    Ok(())
 }
 
 #[cfg(test)]

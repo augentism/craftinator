@@ -57,6 +57,10 @@ pub struct PoolMod {
     /// and how many there are; used by high-tier harvest crafts.
     pub avail_rank: u8,
     pub avail_count: u8,
+    /// A crafting bench mod (never rolled by currency; weight 0).
+    pub crafted: bool,
+    /// Meta-craft effects of this mod (`meta::*` bits).
+    pub meta: u16,
     stats: [StatRoll; MAX_STATS],
     n_stats: u8,
 }
@@ -102,6 +106,12 @@ pub struct Pool {
     pub enchant: Option<String>,
     /// Names of the mod types present (for crafts that target a type by name).
     type_names: HashMap<u32, String>,
+    /// Bench crafts available on this base: (pool mod, cost as (currency name, amount)).
+    pub bench: Vec<(u16, Vec<(String, u32)>)>,
+    /// Cost of removing crafted mods, if the bench can do it on this base.
+    pub bench_remove: Option<Vec<(String, u32)>>,
+    /// Pool mods of the bench crafts a strategy uses, by `Action::Bench` slot.
+    pub bench_slots: Vec<u16>,
 }
 
 /// Mod tags that harvest crafts select on (RePoE `implicit_tags` names), in the
@@ -213,6 +223,34 @@ impl Pool {
         }
 
         kept.retain(|(i, _)| db.mods[*i as usize].level <= ilvl);
+        // Bench crafts for this item class: zero-weight pool mods, tiered among themselves.
+        let crafted_domain = db.domains.get("crafted");
+        let mut bench_cost: HashMap<u32, Vec<(String, u32)>> = HashMap::new();
+        for b in &db.bench {
+            if b.item_classes.contains(&base.item_class) {
+                bench_cost.entry(b.def).or_insert_with(|| b.cost.clone());
+            }
+        }
+        let mut crafted: Vec<u32> = bench_cost.keys().copied().collect();
+        crafted.sort_unstable();
+        {
+            let mut by_type_c: HashMap<(u32, Affix), Vec<u32>> = HashMap::new();
+            for &i in &crafted {
+                let m = &db.mods[i as usize];
+                by_type_c.entry((m.mod_type, m.affix)).or_default().push(i);
+            }
+            for v in by_type_c.values_mut() {
+                v.sort_by(|&a, &b| {
+                    let (ma, mb) = (&db.mods[a as usize], &db.mods[b as usize]);
+                    mb.level.cmp(&ma.level).then_with(|| mb.id.cmp(&ma.id))
+                });
+                let n = v.len().min(255) as u8;
+                for (rank, &i) in v.iter().enumerate() {
+                    let t = ((rank + 1).min(255) as u8, n);
+                    tier_of.insert(i, t);
+                }
+            }
+        }
 
         // Rank of each mod among its type's tiers that this item level can roll.
         let mut avail_of: HashMap<u32, (u8, u8)> = HashMap::new();
@@ -236,6 +274,10 @@ impl Pool {
             (ma.affix, db.types.name(ma.mod_type), tier_of[a].0)
                 .cmp(&(mb.affix, db.types.name(mb.mod_type), tier_of[b].0))
         });
+        for &i in &crafted {
+            kept.push((i, vec![0; n_masks]));
+            avail_of.insert(i, tier_of[&i]);
+        }
         if kept.len() > u16::MAX as usize {
             bail!("pool too large");
         }
@@ -287,6 +329,8 @@ impl Pool {
                     .fold(0u16, |acc, (b, _)| acc | 1 << b),
                 avail_rank: avail_of[i].0,
                 avail_count: avail_of[i].1,
+                crafted: Some(m.domain) == crafted_domain,
+                meta: meta::of(db, m),
                 stats,
                 n_stats: m.stats.len() as u8,
             });
@@ -302,7 +346,8 @@ impl Pool {
                 weights[mask * n + j] = w;
             }
         }
-        let by_def = mods.iter().enumerate().map(|(j, pm)| (pm.def, j as u16)).collect();
+        let by_def: HashMap<u32, u16> = mods.iter().enumerate().map(|(j, pm)| (pm.def, j as u16)).collect();
+        let bench = crafted.iter().map(|d| (by_def[d], bench_cost[d].clone())).collect();
 
         let domain = db.domains.name(base.domain);
         let type_names_map: HashMap<u32, String> =
@@ -329,6 +374,13 @@ impl Pool {
             ),
             enchant: enchant_id,
             type_names: type_names_map,
+            bench,
+            bench_slots: Vec::new(),
+            bench_remove: db
+                .bench_remove
+                .as_ref()
+                .filter(|b| b.item_classes.contains(&base.item_class))
+                .map(|b| b.cost.clone()),
             rules,
         })
     }
@@ -357,5 +409,52 @@ impl Pool {
     /// Mod count odds for rare results (Craft of Exile's table for this item's affix caps).
     pub fn rare_mod_count(&self) -> &[(u8, u32)] {
         &self.rare_dist
+    }
+}
+
+/// Meta-craft effects ("Prefixes Cannot Be Changed", multimod, ...) as bits.
+pub mod meta {
+    use craft_data::{Db, ModDef};
+
+    pub const LOCK_PREFIXES: u16 = 1;
+    pub const LOCK_SUFFIXES: u16 = 2;
+    /// "1 / 2 Prefix(es) Cannot Be Changed": that many random prefixes are kept.
+    pub const KEEP_ONE_PREFIX: u16 = 4;
+    pub const KEEP_TWO_PREFIXES: u16 = 8;
+    pub const KEEP_ONE_SUFFIX: u16 = 16;
+    pub const KEEP_TWO_SUFFIXES: u16 = 32;
+    pub const NO_ATTACK: u16 = 64;
+    pub const NO_CASTER: u16 = 128;
+    pub const MULTIMOD: u16 = 256;
+
+    pub fn of(db: &Db, m: &ModDef) -> u16 {
+        let mut bits = 0;
+        for s in &m.stats {
+            bits |= match db.stats.name(s.stat) {
+                "item_generation_cannot_change_prefixes" => LOCK_PREFIXES,
+                "item_generation_cannot_change_suffixes" => LOCK_SUFFIXES,
+                "item_generation_cannot_change_x_prefixes" if s.max >= 2 => KEEP_TWO_PREFIXES,
+                "item_generation_cannot_change_x_prefixes" => KEEP_ONE_PREFIX,
+                "item_generation_cannot_change_x_suffixes" if s.max >= 2 => KEEP_TWO_SUFFIXES,
+                "item_generation_cannot_change_x_suffixes" => KEEP_ONE_SUFFIX,
+                "item_generation_cannot_roll_attack_affixes" => NO_ATTACK,
+                "item_generation_cannot_roll_caster_affixes" => NO_CASTER,
+                "item_generation_can_have_multiple_crafted_mods" => MULTIMOD,
+                _ => 0,
+            };
+        }
+        bits
+    }
+
+    /// How many random mods of a side a "1/2 cannot be changed" meta-craft keeps.
+    pub fn keep_count(flags: u16, prefix: bool) -> usize {
+        let (one, two) = if prefix { (KEEP_ONE_PREFIX, KEEP_TWO_PREFIXES) } else { (KEEP_ONE_SUFFIX, KEEP_TWO_SUFFIXES) };
+        if flags & two != 0 {
+            2
+        } else if flags & one != 0 {
+            1
+        } else {
+            0
+        }
     }
 }

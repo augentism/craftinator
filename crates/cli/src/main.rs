@@ -285,7 +285,7 @@ fn cmd_sim(db: &Db, file: &Path, runs: u64, seed: Option<u64>, as_json: bool) ->
             .map(|(end, e)| {
                 let used: serde_json::Map<String, serde_json::Value> = Action::all()
                     .filter(|a| e.used[a.index()] > 0)
-                    .map(|a| (a.name(), serde_json::json!(e.used[a.index()])))
+                    .map(|a| (s.action_name(a), serde_json::json!(e.used[a.index()])))
                     .collect();
                 serde_json::json!({ "label": s.describe_end(end), "count": e.count, "used": used })
             })
@@ -328,7 +328,7 @@ fn cmd_sim(db: &Db, file: &Path, runs: u64, seed: Option<u64>, as_json: bool) ->
         println!();
         let used: Vec<String> = Action::all()
             .filter(|c| e.used[c.index()] > 0)
-            .map(|c| format!("{c} {:.2}", e.mean_used(c)))
+            .map(|c| format!("{} {:.2}", s.action_label(c), e.mean_used(c)))
             .collect();
         if !used.is_empty() {
             println!("   mean currency: {}", used.join(", "));
@@ -352,7 +352,7 @@ fn cmd_calc(db: &Db, file: &Path, verify: Option<u64>) -> Result<()> {
     let f: CalcFile = serde_json::from_str(&json).with_context(|| format!("parsing {}", file.display()))?;
     let pool = f.item.build_pool(db, f.rules.clone())?;
     let item = f.item.build_item(db, &pool)?;
-    let prices = parse_prices(&f.prices)?;
+    let prices = parse_prices(&f.prices, &[])?;
     let mut cc = CondCompiler::new(db, &pool, &f.defs);
     let target = cc.compile(&f.target).context("in `target`")?;
     for w in &cc.warnings {
@@ -425,7 +425,7 @@ fn cmd_ev(db: &Db, file: &Path) -> Result<()> {
             println!("   expected total {unit} per '{name}': {:.3}", per_run / p);
             let used: Vec<String> = Action::all()
                 .filter(|c| r.used[c.index()] > 0.0)
-                .map(|c| format!("{c} {:.3}", r.used[c.index()] / p))
+                .map(|c| format!("{} {:.3}", s.action_label(c), r.used[c.index()] / p))
                 .collect();
             println!("   currency per '{name}': {}", used.join(", "));
         }

@@ -515,6 +515,7 @@ impl<'a> Model<'a> {
         let h = match a {
             Action::Orb(orb) => return self.apply(orb, c),
             Action::Harvest(h) => h,
+            Action::Bench(_) | Action::RemoveCrafted => unreachable!("rejected before analysis"),
         };
         let pool = &self.s.pool;
         action::check(a, pool, &self.materialize(&c))?;
@@ -694,9 +695,10 @@ struct NodeData {
 pub fn analyze(s: &Strategy) -> Result<EvReport> {
     for st in &s.states {
         if let CState::Act { actions, .. } = st {
-            if let Some(a) = actions.iter().find(|a| {
-                !ev_supports(**a)
-            }) {
+            if let Some(a) = actions.iter().find(|a| !ev_supports(**a)) {
+                if matches!(a, Action::Bench(_) | Action::RemoveCrafted) {
+                    bail!("EV doesn't model the crafting bench yet. Use Run simulation");
+                }
                 bail!(
                     "EV doesn't support '{}': its odds depend on which unrelated mods the item has, which EV \
                      doesn't track. Use Run simulation",
@@ -704,6 +706,9 @@ pub fn analyze(s: &Strategy) -> Result<EvReport> {
                 );
             }
         }
+    }
+    if s.start_item.flags != 0 || s.start_item.n_crafted > 0 {
+        bail!("EV doesn't model crafted mods on the starting item yet. Use Run simulation");
     }
     let mut notes = Vec::new();
     let (model, mut approximate) = Model::new(s, &mut notes)?;
@@ -901,6 +906,7 @@ fn solve(a: &mut [f64], b: &mut [f64], n: usize) -> std::result::Result<Vec<f64>
 fn ev_supports(a: Action) -> bool {
     !matches!(
         a,
+        Action::Bench(_) | Action::RemoveCrafted |
         Action::Harvest(
             Harvest::ReforgePlus(_)
                 | Harvest::MoreLikely

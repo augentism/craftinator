@@ -14,7 +14,7 @@ use tiny_http::{Header, Method, Response, Server};
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
 /// Starter strategies shown in the UI's template picker (also usable with `sim`).
-pub const TEMPLATES: [(&str, &str); 7] = [
+pub const TEMPLATES: [(&str, &str); 8] = [
     ("flask-alt-aug", include_str!("../../../examples/flask-alt-aug.json")),
     ("flask-alt-spam", include_str!("../../../examples/flask-alt-spam.json")),
     ("helmet-alt-regal", include_str!("../../../examples/helmet-alt-regal.json")),
@@ -22,6 +22,7 @@ pub const TEMPLATES: [(&str, &str); 7] = [
     ("alch-scour-ring", include_str!("../../../examples/alch-scour-ring.json")),
     ("cluster-alt-notable", include_str!("../../../examples/cluster-alt-notable.json")),
     ("harvest-reforge-ring", include_str!("../../../examples/harvest-reforge-ring.json")),
+    ("bench-lock-chaos-ring", include_str!("../../../examples/bench-lock-chaos-ring.json")),
 ];
 
 fn templates() -> Result<Value> {
@@ -238,6 +239,7 @@ fn pool_info(db: &Db, body: &str) -> Result<Value> {
                 "affix": pm.affix,
                 "tier": pm.tier,
                 "tier_count": pm.tier_count,
+                "crafted": pm.crafted,
                 "level": pm.level,
                 "weight": w[i],
                 "name": d.name,
@@ -267,6 +269,8 @@ fn pool_info(db: &Db, body: &str) -> Result<Value> {
         "totals": { "prefix": totals[0], "suffix": totals[1] },
         "dyn_tags": pool.dyn_tags.iter().map(|&t| db.tags.name(t)).collect::<Vec<_>>(),
         "mods": mods,
+        "bench": bench_list(db, &pool),
+        "bench_remove": pool.bench_remove,
     }))
 }
 
@@ -301,7 +305,7 @@ fn sim(db: &Db, body: &str) -> Result<Value> {
             let cur = |per: &dyn Fn(Action) -> f64| -> Value {
                 Action::all()
                     .filter(|c| total_used[c.index()] > 0)
-                    .map(|c| (c.name(), json!(per(c))))
+                    .map(|c| (s.action_name(c), json!(per(c))))
                     .collect::<serde_json::Map<_, _>>()
                     .into()
             };
@@ -407,7 +411,7 @@ fn ev(db: &Db, body: &str) -> Result<Value> {
             let per = |x: f64| if *p > 0.0 { Some(x / p) } else { None };
             let cur: serde_json::Map<String, Value> = Action::all()
                 .filter(|c| rep.used[c.index()] > 0.0)
-                .map(|c| (c.name(), json!(per(rep.used[c.index()]))))
+                .map(|c| (s.action_name(c), json!(per(rep.used[c.index()]))))
                 .collect();
             json!({
                 "label": s.describe_end(end),
@@ -445,6 +449,7 @@ fn actions() -> Value {
     debug_assert_eq!(Action::all().count(), N_ACTIONS);
     Value::Array(
         Action::all()
+            .filter(|a| !matches!(a, Action::Bench(_)))
             .map(|a| json!({ "name": a.name(), "label": a.label(), "group": a.group(), "harvest": a.is_harvest() }))
             .collect(),
     )
@@ -484,7 +489,7 @@ fn mod_distribution(db: &Db, pool: &Pool, counts: &[u64], items: u64) -> Value {
         e.2 += n;
         e.3.push((pm.tier, n));
         if e.1.is_empty() || e.3.iter().all(|&(t, _)| t >= pm.tier) {
-            e.1 = plain_text(&d.text);
+            e.1 = craft_engine::display::plain(&d.text);
         }
     }
     let mut rows: Vec<Value> = by_type
@@ -504,24 +509,29 @@ fn mod_distribution(db: &Db, pool: &Pool, counts: &[u64], items: u64) -> Value {
     Value::Array(rows)
 }
 
-/// Mod text without RePoE's `[Id|Shown]` / `[Shown]` link markup, on one line.
-fn plain_text(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(i) = rest.find('[') {
-        out.push_str(&rest[..i]);
-        match rest[i..].find(']') {
-            Some(j) => {
-                let inner = &rest[i + 1..i + j];
-                out.push_str(inner.rsplit('|').next().unwrap_or(inner));
-                rest = &rest[i + j + 1..];
-            }
-            None => {
-                out.push_str(&rest[i..]);
-                rest = "";
-            }
-        }
-    }
-    out.push_str(rest);
-    out.replace('\n', " / ")
+/// Bench crafts for the item: `name` is the strategy action (`bench:<ModId>`).
+fn bench_list(db: &Db, pool: &Pool) -> Value {
+    let mut v: Vec<(u8, String, Value)> = pool
+        .bench
+        .iter()
+        .map(|(pm, cost)| {
+            let m = &pool.mods[*pm as usize];
+            let d = &db.mods[m.def as usize];
+            let text = craft_engine::display::plain(&d.text);
+            let kind = if m.meta != 0 { 0 } else if m.affix == Affix::Prefix { 1 } else { 2 };
+            let group = ["Bench: meta-crafts", "Bench: prefixes", "Bench: suffixes"][kind as usize];
+            (kind, text.clone(), json!({
+                "name": format!("bench:{}", d.id),
+                "label": format!("Bench: {text}"),
+                "text": text,
+                "group": group,
+                "affix": m.affix,
+                "meta": m.meta != 0,
+                "level": m.level,
+                "cost": cost,
+            }))
+        })
+        .collect();
+    v.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    Value::Array(v.into_iter().map(|x| x.2).collect())
 }

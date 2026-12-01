@@ -235,6 +235,16 @@ impl PriceStore {
             }
             Err(e) => warnings.push(format!("harvest craft costs unavailable: {e:#}")),
         }
+        // Every currency by name (bench crafts cost e.g. "Divine Orb", "Orb of Fusing").
+        let mut by_name = Map::new();
+        by_name.insert("Chaos Orb".into(), json!(1.0));
+        for (name, id) in &id_by_name {
+            if let Some(&v) = value_by_id.get(id) {
+                if v > 0.0 {
+                    by_name.insert(name.clone(), json!(v));
+                }
+            }
+        }
         let divine = prices
             .get("divine")
             .and_then(|v| v.as_f64())
@@ -249,6 +259,7 @@ impl PriceStore {
             "prices": prices,
             "missing": missing,
             "lifeforce": lifeforce,
+            "by_name": by_name,
             "harvest_costs": harvest_costs,
             "warnings": warnings,
         });

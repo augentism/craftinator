@@ -120,9 +120,17 @@ impl ItemSpec {
     }
 }
 
-pub fn parse_prices(map: &HashMap<String, f64>) -> Result<[f64; N_ACTIONS]> {
+/// Prices by action name. `"bench:<ModId>"` keys price the strategy's bench crafts
+/// (`bench`: mod id per slot); prices for bench crafts it doesn't use are ignored.
+pub fn parse_prices(map: &HashMap<String, f64>, bench: &[String]) -> Result<[f64; N_ACTIONS]> {
     let mut prices = [0.0; N_ACTIONS];
     for (k, v) in map {
+        if let Some(id) = k.strip_prefix("bench:") {
+            if let Some(slot) = bench.iter().position(|b| b == id) {
+                prices[Action::Bench(slot as u8).index()] = *v;
+            }
+            continue;
+        }
         let c: Action = k.parse().map_err(|e: String| anyhow!(e))?;
         prices[c.index()] = *v;
     }
@@ -155,9 +163,10 @@ pub struct StrategyFile {
 #[serde(deny_unknown_fields)]
 pub struct StateSpec {
     pub outcome: Option<String>,
-    /// Currencies applied, in order, every time the state is entered.
+    /// Actions applied, in order, every time the state is entered: action names
+    /// (e.g. `"chaos"`, `"harvest_reforge_life"`) or `"bench:<ModId>"` bench crafts.
     #[serde(rename = "do", default)]
-    pub actions: Vec<Action>,
+    pub actions: Vec<String>,
     #[serde(default)]
     pub transitions: Vec<TransitionSpec>,
     /// Free-form comment, ignored.
@@ -214,6 +223,9 @@ pub struct Strategy {
     pub start_item: Item,
     pub prices: [f64; N_ACTIONS],
     pub has_prices: bool,
+    /// Mod id and UI label of each bench slot (`Action::Bench`).
+    pub bench_names: Vec<String>,
+    pub bench_labels: Vec<String>,
     /// Price of one base item, charged once per base used.
     pub base_cost: f64,
     pub outcomes: Vec<String>,
@@ -234,9 +246,23 @@ impl Strategy {
     }
 
     pub fn compile(db: &Db, f: &StrategyFile) -> Result<Strategy> {
-        let pool = f.item.build_pool(db, f.rules.clone())?;
+        let mut pool = f.item.build_pool(db, f.rules.clone())?;
         let start_item = f.item.build_item(db, &pool)?;
-        let prices = parse_prices(&f.prices)?;
+
+        // Resolve action names; bench crafts get slots in `pool.bench_slots`.
+        let mut bench_names: Vec<String> = Vec::new();
+        let mut acts: BTreeMap<&str, Vec<Action>> = BTreeMap::new();
+        for (name, s) in &f.states {
+            let mut v = Vec::with_capacity(s.actions.len());
+            for a in &s.actions {
+                let act = resolve_action(db, &mut pool, &mut bench_names, a).with_context(|| format!("state '{name}'"))?;
+                v.push(act);
+            }
+            acts.insert(name, v);
+        }
+        let bench_labels: Vec<String> =
+            pool.bench_slots.iter().map(|&pm| format!("Bench: {}", bench_text(db, &pool, pm))).collect();
+        let prices = parse_prices(&f.prices, &bench_names)?;
 
         let state_names: Vec<String> = f.states.keys().cloned().collect();
         if state_names.len() > u16::MAX as usize {
@@ -293,7 +319,7 @@ impl Strategy {
                             "state '{name}' has no unconditional fallback transition; runs may get stuck"
                         ));
                     }
-                    CState::Act { actions: s.actions.clone(), transitions: ts }
+                    CState::Act { actions: acts[name.as_str()].clone(), transitions: ts }
                 }
             };
             states.push(st);
@@ -311,7 +337,9 @@ impl Strategy {
             pool,
             start_item,
             prices,
-            has_prices: !f.prices.is_empty() || f.base_cost > 0.0,
+            has_prices: !f.prices.is_empty(),
+            bench_names,
+            bench_labels,
             base_cost: f.base_cost.max(0.0),
             outcomes,
             start: {
@@ -385,6 +413,9 @@ impl Strategy {
                     }
                     // 1. Act on entry.
                     for &c in actions {
+                        // A bench craft on an item at its crafted-mod limit removes the old one first
+                        // (charged as "remove crafted mods", like Craft of Exile).
+                        let replaced = matches!(c, Action::Bench(_)) && action::bench_replaces(&item);
                         if let Err(reason) = action::apply(c, &self.pool, &mut item, rng) {
                             return RunResult {
                                 end: RunEnd::ActionFailed { state, currency: c, reason },
@@ -393,6 +424,9 @@ impl Strategy {
                                 restarts,
                                 item,
                             };
+                        }
+                        if replaced {
+                            used[Action::RemoveCrafted.index()] += 1;
                         }
                         used[c.index()] += 1;
                     }
@@ -438,8 +472,55 @@ impl Strategy {
                 format!("[stuck: no transition matched in '{}']", self.state_names[*state as usize])
             }
             RunEnd::ActionFailed { state, currency, reason } => {
-                format!("[{currency} failed in '{}': {reason}]", self.state_names[*state as usize])
+                format!("[{} failed in '{}': {reason}]", self.action_label(*currency), self.state_names[*state as usize])
             }
+        }
+    }
+}
+
+/// Resolve one `do` entry: an action name, or `"bench:<ModId>"` (given a slot).
+fn resolve_action(db: &Db, pool: &mut Pool, names: &mut Vec<String>, a: &str) -> Result<Action> {
+    let Some(id) = a.strip_prefix("bench:") else {
+        let act: Action = a.parse().map_err(|e: String| anyhow!(e))?;
+        if matches!(act, Action::Bench(_)) {
+            bail!("name bench crafts as \"bench:<ModId>\", not '{a}'");
+        }
+        return Ok(act);
+    };
+    if let Some(k) = names.iter().position(|n| n == id) {
+        return Ok(Action::Bench(k as u8));
+    }
+    let pm = pool
+        .lookup(db, id)
+        .filter(|pm| pool.bench.iter().any(|b| b.0 == *pm))
+        .ok_or_else(|| anyhow!("'{id}' is not a bench craft for this item"))?;
+    if names.len() >= action::MAX_BENCH {
+        bail!("a strategy can use at most {} different bench crafts", action::MAX_BENCH);
+    }
+    names.push(id.to_string());
+    pool.bench_slots.push(pm);
+    Ok(Action::Bench(names.len() as u8 - 1))
+}
+
+/// One-line text of a bench mod, e.g. "+(25-34) to maximum Life".
+pub fn bench_text(db: &Db, pool: &Pool, pm: u16) -> String {
+    crate::display::plain(&pool.def(db, pm).text)
+}
+
+impl Strategy {
+    /// JSON name of an action in this strategy (bench slots as `"bench:<ModId>"`).
+    pub fn action_name(&self, a: Action) -> String {
+        match a {
+            Action::Bench(k) => format!("bench:{}", self.bench_names.get(k as usize).map_or("?", |s| s.as_str())),
+            _ => a.name(),
+        }
+    }
+
+    /// UI label of an action in this strategy.
+    pub fn action_label(&self, a: Action) -> String {
+        match a {
+            Action::Bench(k) => self.bench_labels.get(k as usize).cloned().unwrap_or_else(|| a.label()),
+            _ => a.label(),
         }
     }
 }

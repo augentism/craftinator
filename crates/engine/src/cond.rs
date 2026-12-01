@@ -308,7 +308,7 @@ impl<'a> CondCompiler<'a> {
                     && mod_type.is_none_or(|t| d.mod_type == t)
                     && mm.affix.is_none_or(|a| d.affix == a)
                     && text.as_ref().is_none_or(|t| d.text.to_lowercase().contains(t.as_str()))
-                    && mm.tier.is_none_or(|r| r.contains(pm.tier as f64))
+                    && mm.tier.is_none_or(|r| !pm.crafted && r.contains(pm.tier as f64))
                     && values.iter().all(|(s, _)| pm.stat_slot(*s).is_some())
             })
             .collect();

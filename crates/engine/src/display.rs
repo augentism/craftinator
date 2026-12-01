@@ -15,8 +15,14 @@ pub fn mod_line(db: &Db, pool: &Pool, m: &RolledMod) -> String {
     format!(
         "{side} T{:<2} {}{}  [{}]  ({})",
         pm.tier,
-        if m.fractured { "(fractured) " } else { "" },
-        d.text.replace('\n', " / "),
+        if m.fractured {
+            "(fractured) "
+        } else if pm.crafted {
+            "(crafted) "
+        } else {
+            ""
+        },
+        plain(&d.text),
         vals.join(", "),
         d.id
     )
@@ -36,4 +42,26 @@ pub fn item_block(db: &Db, pool: &Pool, item: &Item) -> String {
         s.push_str(&mod_line(db, pool, m));
     }
     s
+}
+
+/// Mod text without RePoE's `[Id|Shown]` / `[Shown]` link markup, on one line.
+pub fn plain(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('[') {
+        out.push_str(&rest[..i]);
+        match rest[i..].find(']') {
+            Some(j) => {
+                let inner = &rest[i + 1..i + j];
+                out.push_str(inner.rsplit('|').next().unwrap_or(inner));
+                rest = &rest[i + j + 1..];
+            }
+            None => {
+                out.push_str(&rest[i..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out.replace('\n', " / ")
 }

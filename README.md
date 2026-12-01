@@ -88,7 +88,7 @@ simulator:
 | action name | what it does |
 | --- | --- |
 | `harvest_reforge_<type>` | Reforge with at least one `<type>` mod: remove non-fractured mods, roll one `<type>` mod, then the usual mod count. Magic stays magic, rare stays rare. |
-| `harvest_reforge_more_likely` / `_less_likely` | Keep the mod count (rares: at least 4, or 3 on 2/2 items). Mod types the item had are 10× / 0.1× as likely. |
+| `harvest_reforge_more_likely` / `_less_likely` | A normal rare reroll (random mod count). Mod types the item had are 10× / 0.1× as likely. |
 | `harvest_<from>_to_<to>` (fire/cold/lightning) | Change a resistance mod to another element, same tier. |
 | `harvest_augment_<type>` | Add a `<type>` mod, then remove another random mod. Non-influenced items only. Costs Sacred Lifeforce. Types: attack, caster, chaos, cold, critical, defences, fire, life, lightning, physical, speed. |
 | *legacy:* `harvest_reforge_plus_<type>` | Reforge, and `<type>` mods are 10× as likely for the remaining rolls. |
@@ -117,6 +117,41 @@ breakdown.
 EV (`ev` / Calculate EV) supports Reforge [type], Augment and the resistance swaps. It refuses
 Reforge+ and Reforge more/less likely: those re-weight mods by what the item had, including
 unrelated mods EV doesn't track individually. Use simulation for them.
+
+## Crafting bench
+
+Bench crafts go in a state's `do` list as `"bench:<ModId>"`, e.g.
+`"bench:StrMasterItemGenerationCannotChangePrefixesC"`. In the UI they're in the **+ do** menu,
+grouped into meta-crafts, prefixes and suffixes, with their cost. Only the crafts the bench
+offers for the item's class are listed; meta-crafts have a variant per class (the `B` / `C`
+suffix). `"remove_crafted"` removes all crafted mods.
+
+The rules follow Craft of Exile's simulator:
+
+- **Limit:** one crafted mod, or three with "Can have up to 3 Crafted Modifiers" (which counts
+  as one of them).
+- **Replacing:** at the one-mod limit, crafting again first removes the old crafted mod. That
+  removal is charged as a `remove_crafted` craft.
+- **Normal items** become magic.
+- **Failures:** the craft fails with no room on its side, or when it conflicts with a mod on the
+  item.
+- **"Prefixes / Suffixes Cannot Be Changed":** alteration, chaos, scouring, annulment, harvest
+  reforges and divine leave that side alone. The lock is itself a mod on the other side, so a
+  chaos usually removes it.
+- **"1 / 2 Prefixes (Suffixes) Cannot Be Changed":** alteration, chaos, scouring, annulment and
+  harvest Reforge keep that many random mods of the side.
+- **"Cannot Roll Attack / Caster Modifiers":** blocks mods with the attack / caster tag from
+  rolling while the craft is on the item.
+- **Conditions:** crafted mods never match a `tier` filter, so a crafted life mod doesn't pass
+  "life T≤2". A plain `has` on the mod type does count them.
+
+A bench craft's price is its currency cost at poe.ninja prices (hover the price field for the
+breakdown). EV doesn't model the bench yet; use simulation.
+
+`tests/bench.rs` checks these rules. Three hand-built Craft of Exile exports in `examples/`
+(`coe-beta-bench-export.json`, `coe-beta-onelock-export.json`,
+`coe-beta-noattack-export.json`) match Craft of Exile's own simulator within sampling noise
+(`tools/coe-reference/compare.mjs`).
 
 ## Item spec
 
@@ -206,8 +241,9 @@ For each outcome, `sim` reports:
 - sample items (the UI keeps 24 per outcome to step through)
 - in the UI, how often each mod (and each tier) ended up on the finished items
 
-Set `"base_cost"` (chaos) to price the base item. It is charged for the first base and for
-each fresh base after an `@restart`, in both simulation and EV (UI: Item → Base cost).
+Set `"base_cost"` (chaos) to price the base item. When the strategy has prices, it is charged
+for the first base and for each fresh base after an `@restart`, in both simulation and EV
+(UI: Item → Base cost).
 
 See `examples/`.
 
@@ -227,8 +263,8 @@ no extra data: they reference RePoE base ids, mod groups and cluster enchant tag
   loop → back to the same state, end → an "ended" outcome.
 - Requirement groups combine as in Craft of Exile: `and` / `or` fold in order, `not` must not
   hold, and `matches: N` means N of the group.
-- Supported actions: basic currency and harvest (Reforge, Augment, resistance conversions,
-  more/less likely).
+- Supported actions: basic currency, harvest (Reforge, Augment, resistance conversions,
+  more/less likely) and bench crafts (including meta-crafts and removing crafted mods).
 - Routes that can never be taken (behind an earlier route that always matches) are listed in
   the import notes. Craft of Exile behaves the same way.
 

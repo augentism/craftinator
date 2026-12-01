@@ -1,0 +1,103 @@
+{
+  "item": {
+    "base": "Two-Stone Ring",
+    "ilvl": 84,
+    "rarity": "normal"
+  },
+  "max_steps": 1000000,
+  "start": "1_step_1",
+  "states": {
+    "1_step_1": {
+      "do": [
+        "alchemy"
+      ],
+      "note": "Craft of Exile: Step 1",
+      "transitions": [
+        {
+          "goto": "2_step_2",
+          "if": {
+            "open_suffixes": {
+              "min": 1
+            }
+          }
+        },
+        {
+          "goto": "4_step_5"
+        }
+      ]
+    },
+    "2_step_2": {
+      "do": [
+        "bench:IntMasterItemGenerationCannotRollAttackAffixes"
+      ],
+      "note": "Craft of Exile: Step 2",
+      "transitions": [
+        {
+          "goto": "3_step_3",
+          "if": {
+            "open_prefixes": {
+              "min": 1
+            }
+          }
+        },
+        {
+          "goto": "4_step_5"
+        }
+      ]
+    },
+    "3_step_3": {
+      "do": [
+        "exalted"
+      ],
+      "note": "Craft of Exile: Step 3",
+      "transitions": [
+        {
+          "goto": "success",
+          "if": {
+            "has": {
+              "type": "IncreasedLife"
+            }
+          }
+        },
+        {
+          "goto": "4_step_5"
+        }
+      ]
+    },
+    "4_step_5": {
+      "do": [
+        "scouring"
+      ],
+      "note": "Craft of Exile: Step 5",
+      "transitions": [
+        {
+          "goto": "1_step_1"
+        }
+      ]
+    },
+    "success": {
+      "outcome": "success"
+    }
+  },
+  "ui": {
+    "imported_from": "craftofexile-beta",
+    "pos": {
+      "1_step_1": [
+        543.0,
+        98.0
+      ],
+      "2_step_2": [
+        1018.0,
+        98.0
+      ],
+      "3_step_3": [
+        1493.0,
+        98.0
+      ],
+      "4_step_5": [
+        2443.0,
+        98.0
+      ]
+    }
+  }
+}

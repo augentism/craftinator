@@ -1,0 +1,41 @@
+{
+  "item": { "base": "Two-Stone Ring", "ilvl": 84, "rarity": "normal" },
+  "start": "alch",
+  "states": {
+    "alch": {
+      "do": ["alchemy"],
+      "transitions": [
+        { "if": { "all": [{ "has": { "type": "IncreasedLife", "tier": { "max": 2 } } }, { "open_suffixes": { "min": 1 } }] }, "goto": "lock" },
+        { "goto": "scour" }
+      ]
+    },
+    "scour": { "do": ["scouring"], "transitions": [{ "goto": "alch" }] },
+    "lock": {
+      "do": ["bench:StrMasterItemGenerationCannotChangePrefixesC"],
+      "transitions": [{ "goto": "chaos" }]
+    },
+    "chaos": {
+      "do": ["chaos"],
+      "transitions": [
+        { "if": { "has": { "type": "ColdResistance", "tier": { "max": 2 } } }, "goto": "done" },
+        { "if": { "open_suffixes": { "min": 1 } }, "goto": "lock" },
+        { "goto": "annul" }
+      ]
+    },
+    "annul": {
+      "do": ["annulment"],
+      "transitions": [
+        { "if": { "all": [{ "has": { "type": "IncreasedLife", "tier": { "max": 2 } } }, { "open_suffixes": { "min": 1 } }] }, "goto": "lock" },
+        { "goto": "scour" }
+      ]
+    },
+    "done": { "outcome": "success" }
+  },
+  "ui": {
+    "template": {
+      "title": "Ring: lock prefixes, chaos the suffixes",
+      "description": "Alch until T1/T2 life, then craft 'Prefix Modifiers cannot be changed' and chaos: the life prefix stays while the suffixes reroll, until T1/T2 cold resistance. The chaos also removes the lock (it's a suffix), so it's re-crafted each time; with no open suffix, annul one first. Bench costs (divines + exalts) come from poe.ninja prices."
+    },
+    "pos": { "alch": [30, 60], "scour": [30, 470], "lock": [510, 60], "chaos": [990, 60], "annul": [990, 470], "done": [1470, 60] }
+  }
+}

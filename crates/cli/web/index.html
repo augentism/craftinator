@@ -88,6 +88,7 @@ section h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; co
 .act { display: inline-flex; align-items: center; gap: 2px; background: #3a2f17; border: 1px solid #6b5422; color: #f0cf8a;
   padding: 0 2px 0 6px; border-radius: 4px; font-size: 12px; }
 .act.harvest { background: #1f3326; border-color: #3d6b48; color: #a8dcb2; }
+.act.bench { background: #2a2540; border-color: #5a4d8a; color: #c9bdf2; }
 .act button { background: none; border: 0; padding: 0 3px; color: inherit; }
 .tr select.goto { max-width: 104px; }
 .tr .tools { flex-direction: column; margin-left: 0 !important; }
@@ -265,18 +266,47 @@ const CURRENCIES = ["transmutation","augmentation","alteration","regal","alchemy
 // All actions (orbs + harvest crafts), loaded from the server: [{name, label, group, harvest}].
 let ACTIONS = [];
 const ACTION_BY_NAME = new Map();
-function actionLabel(name) { const a = ACTION_BY_NAME.get(name); return a ? a.label : name; }
+/** Bench crafts ("bench:<ModId>") come from the current item's pool. */
+function benchCraft(name) { return (POOL && POOL.bench || []).find((b) => b.name === name) || null; }
+function isBench(name) { return name.startsWith("bench:") || name === "remove_crafted"; }
+function actionLabel(name) {
+  if (name.startsWith("bench:")) { const b = benchCraft(name); return b ? b.label : `Bench: ${name.slice(6)} (not on this item)`; }
+  const a = ACTION_BY_NAME.get(name); return a ? a.label : name;
+}
 function isHarvest(name) { const a = ACTION_BY_NAME.get(name); return !!(a && a.harvest); }
 function actionOptions() {
   if (!ACTIONS.length) return CURRENCIES.map((c) => h("option", { value: c }, c));
   const groups = new Map();
-  for (const a of ACTIONS) { if (!groups.has(a.group)) groups.set(a.group, []); groups.get(a.group).push(a); }
+  const add = (g, a) => { if (!groups.has(g)) groups.set(g, []); groups.get(g).push(a); };
+  for (const a of ACTIONS) add(a.group, a);
+  for (const b of (POOL && POOL.bench) || []) add(b.group, { name: b.name, label: b.text + benchCostText(b.cost) });
   return [...groups].map(([g, as]) => h("optgroup", { label: g }, as.map((a) => h("option", { value: a.name }, a.label))));
 }
+function benchCostText(cost) { return cost && cost.length ? `  (${cost.map(([n, k]) => `${k} ${n}`).join(", ")})` : ""; }
+/** Chaos price of one currency item by its in-game name. */
+function currencyByName(n) {
+  if (n === "Chaos Orb") return 1;
+  const v = NINJA && NINJA.by_name && NINJA.by_name[n];
+  if (v) return v;
+  const ours = { "Orb of Transmutation": "transmutation", "Orb of Augmentation": "augmentation", "Orb of Alteration": "alteration",
+    "Regal Orb": "regal", "Orb of Alchemy": "alchemy", "Exalted Orb": "exalted", "Orb of Scouring": "scouring",
+    "Orb of Annulment": "annulment", "Divine Orb": "divine" }[n];
+  return ours ? (S.prices[ours] ?? (NINJA && NINJA.prices[ours])) || null : null;
+}
+/** Chaos price of a bench craft from its currency cost, or null if a price is missing. */
+function benchCostPrice(cost) {
+  if (!cost) return null;
+  let sum = 0;
+  for (const [n, k] of cost) { const p = currencyByName(n); if (!p) return null; sum += k * p; }
+  return sum;
+}
+function benchCostOf(name) { return name === "remove_crafted" ? POOL && POOL.bench_remove : benchCraft(name)?.cost; }
 /** Currencies always get a price field; harvest crafts only when the strategy uses them. */
 function priceKeys() {
   const used = new Set();
   for (const st of Object.values(S.states)) for (const a of st.do || []) if (!CURRENCIES.includes(a)) used.add(a);
+  // A bench craft that replaces an existing crafted mod is also charged a removal.
+  if ([...used].some((a) => a.startsWith("bench:"))) used.add("remove_crafted");
   return [...CURRENCIES, ...[...used].sort()];
 }
 const NODE_W = 370;
@@ -415,16 +445,28 @@ function toUnit(chaos) { return useDiv() ? chaos / divRate() : chaos; }
 function fromUnit(v) { return useDiv() ? v * divRate() : v; }
 function unitName() { return useDiv() ? "div" : "chaos"; }
 const sig4 = (x) => +(+x).toPrecision(4);
+/** Market price of an action: poe.ninja, or a bench craft's currency cost. */
+function marketPrice(c) {
+  if (isBench(c)) return benchCostPrice(benchCostOf(c));
+  return (NINJA && NINJA.prices[c]) || null;
+}
 function effectivePrices() {
   const out = {};
   for (const c of priceKeys()) {
-    const v = S.prices[c] ?? (NINJA && NINJA.prices[c]);
+    const v = S.prices[c] ?? marketPrice(c);
     if (v > 0) out[c] = v;
   }
   return out;
 }
 /** Where a default price comes from, for tooltips. */
 function priceSource(c) {
+  if (isBench(c)) {
+    const cost = benchCostOf(c);
+    if (!cost) return "Not a bench craft for this item";
+    const p = benchCostPrice(cost);
+    return `Crafting bench: ${cost.map(([n, k]) => `${k} × ${n}${currencyByName(n) ? ` (${sig4(currencyByName(n))}c)` : " (no price)"}`).join(" + ")}`
+      + (p != null ? ` = ${sig4(p)}c` : "; refresh poe.ninja or enter a price");
+  }
   const ninja = NINJA && NINJA.prices[c];
   const cost = NINJA && NINJA.harvest_costs && NINJA.harvest_costs[c];
   if (cost) {
@@ -453,7 +495,7 @@ function renderPrices() {
   pr.innerHTML = "";
   $("#pricesUnit").textContent = unitName();
   for (const c of priceKeys()) {
-    const ninja = NINJA && NINJA.prices[c];
+    const ninja = marketPrice(c);
     const own = S.prices[c];
     pr.append(h("label", { title: priceSource(c) }, actionLabel(c)),
       h("input", { type: "number", step: "any", min: 0,
@@ -632,7 +674,7 @@ async function refreshPool() {
     poolErr = null;
     indexPool();
     info.innerHTML = "";
-    info.append(`${POOL.base.name} (${POOL.base.item_class}) · ${POOL.mods.length} mods · ${POOL.magic_only ? "magic only · " : ""}`,
+    info.append(`${POOL.base.name} (${POOL.base.item_class}) · ${POOL.mods.filter((m) => !m.crafted).length} mods · ${(POOL.bench || []).length} bench crafts · ${POOL.magic_only ? "magic only · " : ""}`,
       h("span", { class: "pill P" }, `P ${POOL.max_prefix}`), " ", h("span", { class: "pill S" }, `S ${POOL.max_suffix}`));
   } catch (e) {
     POOL = null; POOL_IDX = null; poolErr = e.message;
@@ -640,6 +682,7 @@ async function refreshPool() {
   }
   renderInfluences();
   render();
+  if (S) renderPrices();
 }
 
 // Cluster jewels: the enchant ("Added Small Passive Skills grant ...") decides which notables can roll.
@@ -678,6 +721,8 @@ function indexPool() {
   for (const m of POOL.mods) {
     m.clean = cleanText(m.text);
     byId.set(m.id, m);
+    // Bench mods aren't part of the natural tier ladder; they're picked as "do" actions.
+    if (m.crafted) continue;
     const key = m.type + "|" + m.affix;
     let t = types.get(key);
     if (!t) { t = { kind: "type", type: m.type, affix: m.affix, mods: [], weight: 0 }; types.set(key, t); }
@@ -810,7 +855,7 @@ function renderNode(name) {
   } else {
     st.do = st.do || [];
     const acts = h("div", { class: "do-row" }, h("span", { class: "kw" }, "DO"));
-    st.do.forEach((c, k) => acts.append(h("span", { class: "act" + (isHarvest(c) ? " harvest" : ""), title: c }, actionLabel(c),
+    st.do.forEach((c, k) => acts.append(h("span", { class: "act" + (isHarvest(c) ? " harvest" : isBench(c) ? " bench" : ""), title: c }, actionLabel(c),
       h("button", { title: "remove", onclick: () => { st.do.splice(k, 1); changed(); render(); } }, "×"))));
     if (!st.do.length) acts.append(h("span", { class: "muted small", style: "font-style:italic" }, "nothing (check only)"));
     acts.append(h("select", { title: "Add a currency or harvest craft applied when entering this state", style: "width:66px",

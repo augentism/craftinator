@@ -1,0 +1,125 @@
+{
+  "item": {
+    "base": "Two-Stone Ring",
+    "ilvl": 84,
+    "rarity": "normal"
+  },
+  "max_steps": 1000000,
+  "start": "1_step_1",
+  "states": {
+    "1_step_1": {
+      "do": [
+        "bench:HelenaMasterStrength1"
+      ],
+      "note": "Craft of Exile: Step 1",
+      "transitions": [
+        {
+          "goto": "2_step_2"
+        }
+      ]
+    },
+    "2_step_2": {
+      "do": [
+        "augmentation"
+      ],
+      "note": "Craft of Exile: Step 2",
+      "transitions": [
+        {
+          "goto": "3_step_3"
+        }
+      ]
+    },
+    "3_step_3": {
+      "do": [
+        "regal"
+      ],
+      "note": "Craft of Exile: Step 3",
+      "transitions": [
+        {
+          "goto": "4_step_4"
+        }
+      ]
+    },
+    "4_step_4": {
+      "do": [
+        "bench:StrMasterItemGenerationCannotChangePrefixesC"
+      ],
+      "note": "Craft of Exile: Step 4",
+      "transitions": [
+        {
+          "goto": "5_step_5"
+        }
+      ]
+    },
+    "5_step_5": {
+      "do": [
+        "chaos"
+      ],
+      "note": "Craft of Exile: Step 5",
+      "transitions": [
+        {
+          "goto": "success",
+          "if": {
+            "has": {
+              "type": "ColdResistance"
+            }
+          }
+        },
+        {
+          "goto": "4_step_4",
+          "if": {
+            "open_suffixes": {
+              "min": 1
+            }
+          }
+        },
+        {
+          "goto": "6_step_6"
+        }
+      ]
+    },
+    "6_step_6": {
+      "do": [
+        "scouring"
+      ],
+      "note": "Craft of Exile: Step 6",
+      "transitions": [
+        {
+          "goto": "1_step_1"
+        }
+      ]
+    },
+    "success": {
+      "outcome": "success"
+    }
+  },
+  "ui": {
+    "imported_from": "craftofexile-beta",
+    "pos": {
+      "1_step_1": [
+        543.0,
+        98.0
+      ],
+      "2_step_2": [
+        1018.0,
+        98.0
+      ],
+      "3_step_3": [
+        1493.0,
+        98.0
+      ],
+      "4_step_4": [
+        1968.0,
+        98.0
+      ],
+      "5_step_5": [
+        2443.0,
+        98.0
+      ],
+      "6_step_6": [
+        2918.0,
+        98.0
+      ]
+    }
+  }
+}
