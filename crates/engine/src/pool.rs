@@ -39,6 +39,8 @@ pub struct StatRoll {
 pub struct PoolMod {
     /// Index into `Db::mods`.
     pub def: u32,
+    /// `Db::types` id: all tiers of a mod share it.
+    pub mod_type: u32,
     pub affix: Affix,
     pub level: u32,
     groups: [u16; MAX_MOD_GROUPS],
@@ -49,6 +51,12 @@ pub struct PoolMod {
     pub tier_count: u8,
     /// Dynamic tags this mod adds to the item (bitmask over `Pool::dyn_tags`).
     pub adds: u16,
+    /// Harvest crafting types this mod belongs to (bitmask over `HARVEST_TAGS`).
+    pub htags: u16,
+    /// Rank among tiers of the same type available at this item level (1 = best)
+    /// and how many there are; used by high-tier harvest crafts.
+    pub avail_rank: u8,
+    pub avail_count: u8,
     stats: [StatRoll; MAX_STATS],
     n_stats: u8,
 }
@@ -88,10 +96,28 @@ pub struct Pool {
     pub max_prefix: u8,
     pub max_suffix: u8,
     pub is_jewel: bool,
+    /// Cluster jewel enchant (passive skill id), if any.
+    pub enchant: Option<String>,
+    /// Names of the mod types present (for crafts that target a type by name).
+    type_names: HashMap<u32, String>,
 }
 
+/// Mod tags that harvest crafts select on (RePoE `implicit_tags` names), in the
+/// order of `HarvestType`.
+pub const HARVEST_TAGS: [&str; 16] = [
+    "attack", "attribute", "caster", "chaos", "cold", "critical", "defences", "drop", "elemental", "fire", "life",
+    "lightning", "mana", "minion", "physical", "speed",
+];
+
 impl Pool {
-    pub fn build(db: &Db, base_name: &str, ilvl: u32, influences: &[Influence], rules: Rules) -> Result<Pool> {
+    pub fn build(
+        db: &Db,
+        base_name: &str,
+        ilvl: u32,
+        influences: &[Influence],
+        enchant: Option<&str>,
+        rules: Rules,
+    ) -> Result<Pool> {
         let base_idx = db.find_base(base_name)?;
         let base = &db.bases[base_idx];
 
@@ -103,6 +129,22 @@ impl Pool {
                 }
                 None => bail!("{} ({}) cannot have {} influence", base.name, base.item_class, inf.name()),
             }
+        }
+
+        // Cluster jewels: the enchant decides which notables can spawn.
+        let mut enchant_id = None;
+        if let Some(skills) = db.clusters.get(&base.name) {
+            let Some(e) = enchant.filter(|e| !e.is_empty()) else {
+                bail!("{} needs an enchant (the kind of passives it adds)", base.name);
+            };
+            let s = skills
+                .iter()
+                .find(|s| s.id == e || s.name.eq_ignore_ascii_case(e))
+                .ok_or_else(|| anyhow::anyhow!("unknown {} enchant '{e}'", base.name))?;
+            tags.insert(s.tag);
+            enchant_id = Some(s.id.clone());
+        } else if enchant.is_some_and(|e| !e.is_empty()) {
+            bail!("{} cannot have a cluster jewel enchant", base.name);
         }
 
         let cands: Vec<u32> = (0..db.mods.len() as u32)
@@ -169,6 +211,24 @@ impl Pool {
         }
 
         kept.retain(|(i, _)| db.mods[*i as usize].level <= ilvl);
+
+        // Rank of each mod among its type's tiers that this item level can roll.
+        let mut avail_of: HashMap<u32, (u8, u8)> = HashMap::new();
+        {
+            let mut by_type_avail: HashMap<(u32, Affix), Vec<u32>> = HashMap::new();
+            for (i, _) in &kept {
+                let m = &db.mods[*i as usize];
+                by_type_avail.entry((m.mod_type, m.affix)).or_default().push(*i);
+            }
+            for v in by_type_avail.values_mut() {
+                v.sort_by_key(|i| tier_of[i].0);
+                let n = v.len().min(255) as u8;
+                for (rank, &i) in v.iter().enumerate() {
+                    avail_of.insert(i, ((rank + 1).min(255) as u8, n));
+                }
+            }
+        }
+        let harvest_tag_ids: Vec<Option<u32>> = HARVEST_TAGS.iter().map(|t| db.tags.get(t)).collect();
         kept.sort_by(|(a, _), (b, _)| {
             let (ma, mb) = (&db.mods[*a as usize], &db.mods[*b as usize]);
             (ma.affix, db.types.name(ma.mod_type), tier_of[a].0)
@@ -210,6 +270,7 @@ impl Pool {
             let (tier, tier_count) = tier_of[i];
             mods.push(PoolMod {
                 def: *i,
+                mod_type: m.mod_type,
                 affix: m.affix,
                 level: m.level,
                 groups,
@@ -217,6 +278,13 @@ impl Pool {
                 tier,
                 tier_count,
                 adds,
+                htags: harvest_tag_ids
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, t)| t.is_some_and(|t| m.implicit_tags.contains(&t)))
+                    .fold(0u16, |acc, (b, _)| acc | 1 << b),
+                avail_rank: avail_of[i].0,
+                avail_count: avail_of[i].1,
                 stats,
                 n_stats: m.stats.len() as u8,
             });
@@ -235,7 +303,10 @@ impl Pool {
         let by_def = mods.iter().enumerate().map(|(j, pm)| (pm.def, j as u16)).collect();
 
         let domain = db.domains.name(base.domain);
-        let is_jewel = domain == "jewel" || domain == "abyss_jewel";
+        let type_names_map: HashMap<u32, String> =
+            mods.iter().map(|pm| (pm.mod_type, db.types.name(pm.mod_type).to_string())).collect();
+        // Cluster jewels ("affliction" domain) follow jewel affix limits.
+        let is_jewel = domain == "jewel" || domain == "abyss_jewel" || domain == "affliction_jewel";
         let cap = if is_jewel { 2 } else { 3 };
         Ok(Pool {
             base: base_idx,
@@ -249,6 +320,8 @@ impl Pool {
             max_prefix: rules.max_prefixes.unwrap_or(cap),
             max_suffix: rules.max_suffixes.unwrap_or(cap),
             is_jewel,
+            enchant: enchant_id,
+            type_names: type_names_map,
             rules,
         })
     }
@@ -259,6 +332,11 @@ impl Pool {
         let n = self.mods.len();
         let s = mask as usize * n;
         &self.weights[s..s + n]
+    }
+
+    /// RePoE type name of a pool mod (e.g. "FireResistance").
+    pub fn mod_type_name(&self, pm: u16) -> &str {
+        self.type_names.get(&self.mods[pm as usize].mod_type).map_or("", |s| s.as_str())
     }
 
     pub fn lookup(&self, db: &Db, id: &str) -> Option<u16> {

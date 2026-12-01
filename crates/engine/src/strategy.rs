@@ -29,7 +29,7 @@
 //! the starting item at the `start` state (a fresh base; spent currency is kept).
 
 use crate::cond::{CCond, Cond, CondCompiler};
-use crate::currency::{self, Currency, N_CURRENCY};
+use crate::action::{self, Action, N_ACTIONS};
 use crate::item::{Item, Rarity, RolledMod};
 use crate::pool::{Pool, MAX_STATS};
 use crate::rng::Rng;
@@ -54,6 +54,9 @@ pub struct ItemSpec {
     pub ilvl: u32,
     #[serde(default)]
     pub influences: Vec<Influence>,
+    /// Cluster jewel enchant (passive skill id or name), required for cluster jewels.
+    #[serde(default)]
+    pub enchant: Option<String>,
     #[serde(default)]
     pub rarity: Rarity,
     #[serde(default)]
@@ -72,7 +75,7 @@ pub struct StartMod {
 
 impl ItemSpec {
     pub fn build_pool(&self, db: &Db, rules: Rules) -> Result<Pool> {
-        Pool::build(db, &self.base, self.ilvl, &self.influences, rules)
+        Pool::build(db, &self.base, self.ilvl, &self.influences, self.enchant.as_deref(), rules)
     }
 
     pub fn build_item(&self, db: &Db, pool: &Pool) -> Result<Item> {
@@ -117,10 +120,10 @@ impl ItemSpec {
     }
 }
 
-pub fn parse_prices(map: &HashMap<String, f64>) -> Result<[f64; N_CURRENCY]> {
-    let mut prices = [0.0; N_CURRENCY];
+pub fn parse_prices(map: &HashMap<String, f64>) -> Result<[f64; N_ACTIONS]> {
+    let mut prices = [0.0; N_ACTIONS];
     for (k, v) in map {
-        let c: Currency = k.parse().map_err(|e: String| anyhow!(e))?;
+        let c: Action = k.parse().map_err(|e: String| anyhow!(e))?;
         prices[c.index()] = *v;
     }
     Ok(prices)
@@ -151,7 +154,7 @@ pub struct StateSpec {
     pub outcome: Option<String>,
     /// Currencies applied, in order, every time the state is entered.
     #[serde(rename = "do", default)]
-    pub actions: Vec<Currency>,
+    pub actions: Vec<Action>,
     #[serde(default)]
     pub transitions: Vec<TransitionSpec>,
     /// Free-form comment, ignored.
@@ -169,7 +172,7 @@ pub struct TransitionSpec {
 #[derive(Clone, Debug)]
 pub(crate) enum CState {
     Terminal(u16),
-    Act { actions: Vec<Currency>, transitions: Vec<CTrans> },
+    Act { actions: Vec<Action>, transitions: Vec<CTrans> },
 }
 
 #[derive(Clone, Debug)]
@@ -184,7 +187,7 @@ pub enum RunEnd {
     Outcome(u16),
     StepLimit,
     NoTransition { state: u16 },
-    ActionFailed { state: u16, currency: Currency, reason: &'static str },
+    ActionFailed { state: u16, currency: Action, reason: &'static str },
 }
 
 /// `goto` value meaning "start over with a fresh starting item".
@@ -194,7 +197,7 @@ pub(crate) const RESTART: u16 = u16::MAX;
 #[derive(Clone, Debug)]
 pub struct RunResult {
     pub end: RunEnd,
-    pub used: [u32; N_CURRENCY],
+    pub used: [u32; N_ACTIONS],
     pub steps: u32,
     /// Times the run went to `@restart` (fresh bases used = restarts + 1).
     pub restarts: u32,
@@ -206,7 +209,7 @@ pub struct RunResult {
 pub struct Strategy {
     pub pool: Pool,
     pub start_item: Item,
-    pub prices: [f64; N_CURRENCY],
+    pub prices: [f64; N_ACTIONS],
     pub has_prices: bool,
     pub outcomes: Vec<String>,
     pub state_names: Vec<String>,
@@ -363,7 +366,7 @@ impl Strategy {
     /// (indexed as in `edge_layout`).
     pub fn run_counted(&self, rng: &mut Rng, mut edges: Option<&mut [u64]>) -> RunResult {
         let mut item = self.start_item;
-        let mut used = [0u32; N_CURRENCY];
+        let mut used = [0u32; N_ACTIONS];
         let mut state = self.start;
         let mut steps = 0u32;
         let mut restarts = 0u32;
@@ -376,7 +379,7 @@ impl Strategy {
                     }
                     // 1. Act on entry.
                     for &c in actions {
-                        if let Err(reason) = currency::apply(c, &self.pool, &mut item, rng) {
+                        if let Err(reason) = action::apply(c, &self.pool, &mut item, rng) {
                             return RunResult {
                                 end: RunEnd::ActionFailed { state, currency: c, reason },
                                 used,
@@ -411,7 +414,7 @@ impl Strategy {
     }
 
     /// Cost of a run: priced currency if prices were given, else the item count.
-    pub fn cost(&self, used: &[u32; N_CURRENCY]) -> f64 {
+    pub fn cost(&self, used: &[u32; N_ACTIONS]) -> f64 {
         if self.has_prices {
             used.iter().zip(&self.prices).map(|(&n, &p)| n as f64 * p).sum()
         } else {

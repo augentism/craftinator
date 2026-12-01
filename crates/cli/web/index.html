@@ -87,6 +87,7 @@ section h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; co
 .cond-chip.always { color: var(--muted); font-style: italic; }
 .act { display: inline-flex; align-items: center; gap: 2px; background: #3a2f17; border: 1px solid #6b5422; color: #f0cf8a;
   padding: 0 2px 0 6px; border-radius: 4px; font-size: 12px; }
+.act.harvest { background: #1f3326; border-color: #3d6b48; color: #a8dcb2; }
 .act button { background: none; border: 0; padding: 0 3px; color: inherit; }
 .tr select.goto { max-width: 104px; }
 .tr .tools { flex-direction: column; margin-left: 0 !important; }
@@ -186,6 +187,7 @@ textarea.io { width: 100%; height: 50vh; font: 12px ui-monospace, monospace; }
         <select id="rarity"><option value="normal">normal</option><option value="magic">magic</option><option value="rare">rare</option></select>
         <span class="muted small">(no mods)</span>
       </div>
+      <div class="row" id="enchRow" style="display:none"></div>
       <div class="row" id="inflRow"></div>
       <div id="poolInfo" class="muted small"></div>
     </section>
@@ -252,6 +254,23 @@ textarea.io { width: 100%; height: 50vh; font: 12px ui-monospace, monospace; }
 <script>
 "use strict";
 const CURRENCIES = ["transmutation","augmentation","alteration","regal","alchemy","chaos","exalted","scouring","annulment","divine"];
+// All actions (orbs + harvest crafts), loaded from the server: [{name, label, group, harvest}].
+let ACTIONS = [];
+const ACTION_BY_NAME = new Map();
+function actionLabel(name) { const a = ACTION_BY_NAME.get(name); return a ? a.label : name; }
+function isHarvest(name) { const a = ACTION_BY_NAME.get(name); return !!(a && a.harvest); }
+function actionOptions() {
+  if (!ACTIONS.length) return CURRENCIES.map((c) => h("option", { value: c }, c));
+  const groups = new Map();
+  for (const a of ACTIONS) { if (!groups.has(a.group)) groups.set(a.group, []); groups.get(a.group).push(a); }
+  return [...groups].map(([g, as]) => h("optgroup", { label: g }, as.map((a) => h("option", { value: a.name }, a.label))));
+}
+/** Currencies always get a price field; harvest crafts only when the strategy uses them. */
+function priceKeys() {
+  const used = new Set();
+  for (const st of Object.values(S.states)) for (const a of st.do || []) if (!CURRENCIES.includes(a)) used.add(a);
+  return [...CURRENCIES, ...[...used].sort()];
+}
 const NODE_W = 370;
 let S;              // strategy being edited
 let POOL = null;    // mod pool for the current item
@@ -346,7 +365,8 @@ function changed() { S.ui.dirty = true; save(); updateSaveState(); }
 /** `effective`: include poe.ninja prices (for running/exporting); otherwise only this
  * strategy's own overrides (for saving, so stale market prices don't get frozen in). */
 function toStrategy({ effective = false } = {}) {
-  const out = { item: { base: S.item.base, ilvl: S.item.ilvl, influences: S.item.influences, rarity: S.item.rarity },
+  const out = { item: { base: S.item.base, ilvl: S.item.ilvl, influences: S.item.influences, rarity: S.item.rarity,
+      ...(S.item.enchant ? { enchant: S.item.enchant } : {}) },
     prices: {}, defs: S.defs, start: S.start, max_steps: S.max_steps, states: {}, ui: S.ui };
   for (const [k, v] of Object.entries(effective ? effectivePrices() : S.prices)) if (v) out.prices[k] = v;
   for (const [n, st] of Object.entries(S.states)) {
@@ -388,7 +408,7 @@ function unitName() { return useDiv() ? "div" : "chaos"; }
 const sig4 = (x) => +(+x).toPrecision(4);
 function effectivePrices() {
   const out = {};
-  for (const c of CURRENCIES) {
+  for (const c of priceKeys()) {
     const v = S.prices[c] ?? (NINJA && NINJA.prices[c]);
     if (v > 0) out[c] = v;
   }
@@ -396,10 +416,11 @@ function effectivePrices() {
 }
 function renderPrices() {
   const pr = $("#prices"); pr.innerHTML = "";
-  for (const c of CURRENCIES) {
+  for (const c of priceKeys()) {
     const ninja = NINJA && NINJA.prices[c];
     const own = S.prices[c];
-    pr.append(h("label", { title: ninja ? `poe.ninja: ${sig4(ninja)} chaos` : "" }, c),
+    pr.append(h("label", { title: ninja ? `poe.ninja: ${sig4(ninja)} chaos` : isHarvest(c) ? "Harvest craft: enter its price (poe.ninja doesn't list these)" : "" },
+      actionLabel(c)),
       h("input", { type: "number", step: "any", min: 0,
         class: own != null ? "override" : null,
         value: own != null ? sig4(toUnit(own)) : "",
@@ -456,6 +477,11 @@ $("#btnNinja").onclick = async () => {
   renderPrices();
 };
 api("/api/prices").then((p) => { NINJA = p; if (S) renderPrices(); }).catch(() => {});
+api("/api/actions").then((as) => {
+  ACTIONS = as;
+  for (const a of as) ACTION_BY_NAME.set(a.name, a);
+  if (S) { render(); renderPrices(); }
+}).catch(() => {});
 /** Format a chaos cost in the selected unit. */
 function costFmt(chaos) {
   if (chaos == null) return "–";
@@ -511,7 +537,7 @@ const baseAc = makeAutocomplete($("#baseAc"), {
   placeholder: "Search base item…",
   search: async (q) => { try { return await api("/api/bases?q=" + encodeURIComponent(q)); } catch { return []; } },
   renderItem: (b) => [h("div", {}, b.name), h("div", { class: "sub" }, `${b.item_class} · drop lvl ${b.drop_level}`)],
-  onPick: (b, input) => { input.value = b.name; S.item.base = b.name; S.item.influences = []; changed(); refreshPool(); },
+  onPick: (b, input) => { input.value = b.name; S.item.base = b.name; S.item.influences = []; delete S.item.enchant; changed(); refreshPool(); },
 });
 $("#ilvl").addEventListener("change", (e) => { S.item.ilvl = num(e.target.value) || 1; changed(); refreshPool(); });
 $("#rarity").addEventListener("change", (e) => { S.item.rarity = e.target.value; changed(); });
@@ -522,7 +548,16 @@ async function refreshPool() {
   const info = $("#poolInfo");
   info.innerHTML = "<span class='spinner'></span> loading mods…";
   try {
-    POOL = await api("/api/pool", { base: S.item.base, ilvl: S.item.ilvl, influences: S.item.influences });
+    const r = await api("/api/pool", { base: S.item.base, ilvl: S.item.ilvl, influences: S.item.influences, enchant: S.item.enchant || undefined });
+    ENCHANTS = r.enchants || null;
+    renderEnchant();
+    if (r.needs_enchant) {
+      POOL = null; POOL_IDX = null; poolErr = `${r.base.name} needs an enchant: pick the kind of passives it adds.`;
+      info.innerHTML = ""; info.append(h("span", { class: "warn" }, poolErr));
+      renderInfluences(); render();
+      return;
+    }
+    POOL = r;
     poolErr = null;
     indexPool();
     info.innerHTML = "";
@@ -534,6 +569,19 @@ async function refreshPool() {
   }
   renderInfluences();
   render();
+}
+
+// Cluster jewels: the enchant ("Added Small Passive Skills grant ...") decides which notables can roll.
+let ENCHANTS = null;
+function renderEnchant() {
+  const row = $("#enchRow"); row.innerHTML = "";
+  if (!ENCHANTS) { row.style.display = "none"; return; }
+  row.style.display = "";
+  const sel = h("select", { style: "flex:1;min-width:0", title: "Cluster jewel enchant",
+      onchange: (e) => { S.item.enchant = e.target.value || undefined; changed(); refreshPool(); } },
+    h("option", { value: "" }, "— choose enchant —"),
+    ENCHANTS.map((en) => h("option", { value: en.id, title: en.text, selected: en.id === S.item.enchant || null }, en.name)));
+  row.append(h("label", {}, "Enchant"), sel);
 }
 
 function renderInfluences() {
@@ -691,12 +739,12 @@ function renderNode(name) {
   } else {
     st.do = st.do || [];
     const acts = h("div", { class: "do-row" }, h("span", { class: "kw" }, "DO"));
-    st.do.forEach((c, k) => acts.append(h("span", { class: "act" }, c,
+    st.do.forEach((c, k) => acts.append(h("span", { class: "act" + (isHarvest(c) ? " harvest" : ""), title: c }, actionLabel(c),
       h("button", { title: "remove", onclick: () => { st.do.splice(k, 1); changed(); render(); } }, "×"))));
     if (!st.do.length) acts.append(h("span", { class: "muted small", style: "font-style:italic" }, "nothing (check only)"));
-    acts.append(h("select", { title: "Add a currency applied when entering this state", style: "width:66px",
-      onchange: (e) => { if (e.target.value) { st.do.push(e.target.value); changed(); render(); } } },
-      h("option", { value: "" }, "+ do"), CURRENCIES.map((c) => h("option", { value: c }, c))));
+    acts.append(h("select", { title: "Add a currency or harvest craft applied when entering this state", style: "width:66px",
+      onchange: (e) => { if (e.target.value) { st.do.push(e.target.value); changed(); render(); renderPrices(); } } },
+      h("option", { value: "" }, "+ do"), actionOptions()));
     body.append(acts, h("div", { class: "then muted small" }, "then go to the first match:"));
     st.transitions.forEach((t, i) => body.append(renderTransition(name, st, t, i)));
     body.append(h("div", { class: "addrow" },
@@ -1280,7 +1328,7 @@ function showResults(r) {
     const tbl = h("table");
     const rowT = (a, b) => tbl.append(h("tr", {}, h("td", { class: "muted" }, a), h("td", {}, b)));
     if (e.kind === "outcome") {
-      for (const [c, v] of Object.entries(e.currency_per_occurrence)) rowT(`${c} per ${e.label}`, fmt(v));
+      for (const [c, v] of Object.entries(e.currency_per_occurrence)) rowT(`${actionLabel(c)} per ${e.label}`, fmt(v));
       if (e.cost_per != null) rowT(`total ${unit} per ${e.label}`, money(e.cost_per));
     }
     rowT(`${unit} in these runs (mean)`, money(e.mean_cost));
@@ -1327,7 +1375,7 @@ function showEv(r) {
     const tbl = h("table");
     const rowT = (a, b) => tbl.append(h("tr", {}, h("td", { class: "muted" }, a), h("td", {}, b)));
     if (e.kind === "outcome") {
-      for (const [c, v] of Object.entries(e.currency_per_occurrence)) rowT(`expected ${c} per ${e.label}`, fmt(v));
+      for (const [c, v] of Object.entries(e.currency_per_occurrence)) rowT(`expected ${actionLabel(c)} per ${e.label}`, fmt(v));
       if (e.cost_per != null) rowT(`expected total ${unit} per ${e.label}`, money(e.cost_per));
     }
     rb.append(h("div", { class: "end" + (e.kind === "error" ? " error" : "") },

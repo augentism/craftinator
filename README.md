@@ -21,7 +21,7 @@ git clone --depth 1 --filter=blob:none --no-checkout https://github.com/repoe-fo
 cd repoe
 git sparse-checkout set --no-cone /data/mods.json /data/base_items.json /data/item_classes.json \
   /data/mod_types.json /data/tags.json /data/stats.json /data/essences.json /data/fossils.json \
-  /data/crafting_bench_options.json /version.txt
+  /data/crafting_bench_options.json /data/cluster_jewels.json /version.txt
 git checkout
 ```
 
@@ -45,7 +45,8 @@ Update with `git -C repoe pull`. Override the location with `--data DIR` or `CRA
 files:
 
 - **Templates…** offers starter strategies: flask alt+aug, flask alt spam, helmet
-  alt-regal (scour on miss), ring chaos spam, and ring alch & scour. They are the `examples/*.json` files
+  alt-regal (scour on miss), ring chaos spam, ring alch & scour, large cluster jewel alt for a
+  notable, and ring harvest reforge with a resistance swap. They are the `examples/*.json` files
   that have a `ui.template` title and description, compiled into the binary; add one to the
   list in `crates/cli/src/serve.rs` to ship another.
 - Drag nodes by their header.
@@ -78,12 +79,41 @@ editing it.
 `scouring`, `annulment`, `divine`. Short aliases work too: `trans`, `aug`, `alt`, `alch`,
 `exalt`, `scour`, `annul`, `div`.
 
+## Harvest crafts
+
+Harvest crafts are used like orbs in a state's `do` list. The mechanics match Craft of Exile's
+simulator:
+
+| action name | what it does |
+| --- | --- |
+| `harvest_reforge_<type>` | Reforge with at least one `<type>` mod: remove non-fractured mods, roll one `<type>` mod, then the usual mod count. Magic stays magic, rare stays rare. |
+| `harvest_reforge_plus_<type>` | As above, and `<type>` mods are 10× as likely for the remaining rolls. |
+| `harvest_reforge_keep_prefixes` / `_keep_suffixes` | Keep one side, reroll the other up to the usual mod count. |
+| `harvest_reforge_more_likely` / `_less_likely` | Keep the mod count (rares: at least 4, or 3 on 2/2 items). Mod types the item had are 10× / 0.1× as likely. |
+| `harvest_<from>_to_<to>` (fire/cold/lightning) | Change a resistance mod to another element, same tier. |
+| `harvest_high_tier_normal_to_magic_1` / `_2`, `harvest_high_tier_magic_to_rare_2` / `_3` / `_4` | Add mods only from the best half of each mod's tiers available at the item level. |
+
+`<type>` is one of: `attack`, `attribute`, `caster`, `chaos`, `cold`, `critical`, `defences`,
+`drop`, `elemental`, `fire`, `life`, `lightning`, `mana`, `minion`, `physical`, `speed`. These
+are the game's own mod tags (RePoE `implicit_tags`).
+
+Harvest crafts are priced under their action names; poe.ninja doesn't list them. EV (`ev` /
+Calculate EV) doesn't model harvest yet; use simulation.
+
 ## Item spec
 
 ```json
 { "base": "Hubris Circlet", "ilvl": 86, "influences": ["shaper"], "rarity": "normal",
   "mods": [{ "id": "IncreasedLife9", "fractured": true, "values": [140] }] }
 ```
+
+**Cluster jewels** need an `enchant`, the kind of passives the jewel adds, because it decides
+which notables can roll. Give the passive skill id or its name, e.g.
+`{ "base": "Large Cluster Jewel", "ilvl": 84, "enchant": "affliction_fire_damage" }`. The UI shows
+an Enchant dropdown for cluster bases, and `craftinator mods --base "Large Cluster Jewel"
+--enchant "Fire Damage"` lists the pool. Cluster jewels use jewel affix limits (2 prefixes /
+2 suffixes) and jewel mod counts. `cluster_jewels.json` must be in the RePoE checkout; it's in
+the sparse-checkout list above.
 
 ## Conditions
 

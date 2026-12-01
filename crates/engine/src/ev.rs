@@ -15,7 +15,8 @@
 //! each. Expected visits come from one dense LU solve of (I - Qᵀ) v = e_start.
 
 use crate::cond::Matcher;
-use crate::currency::{self, Currency, N_CURRENCY};
+use crate::action::{Action, N_ACTIONS};
+use crate::currency::{self, Currency};
 use crate::item::{Item, Rarity, RolledMod};
 use crate::pool::{GroupSet, MAX_STATS};
 use crate::strategy::{CState, RunEnd, Strategy, RESTART};
@@ -68,7 +69,7 @@ pub struct EvReport {
     /// Probability of each way a run can end.
     pub ends: Vec<(RunEnd, f64)>,
     /// Expected currency used per run.
-    pub used: [f64; N_CURRENCY],
+    pub used: [f64; N_ACTIONS],
     pub steps: f64,
     pub restarts: f64,
     /// Expected times each transition fires per run (indexed like `Strategy::edge_layout`).
@@ -487,12 +488,19 @@ enum Target {
 
 struct NodeData {
     out: Vec<(Target, f64, Option<u16>)>, // (target, prob, route index within the state)
-    used: [f64; N_CURRENCY],
+    used: [f64; N_ACTIONS],
     restart_prob: f64,
 }
 
 /// Exact expected values for `s`.
 pub fn analyze(s: &Strategy) -> Result<EvReport> {
+    for st in &s.states {
+        if let CState::Act { actions, .. } = st {
+            if let Some(a) = actions.iter().find(|a| a.is_harvest()) {
+                bail!("EV does not support harvest crafts yet ({}); use Run simulation", a.label());
+            }
+        }
+    }
     let mut notes = Vec::new();
     let (model, mut approximate) = Model::new(s, &mut notes)?;
     let pool = &s.pool;
@@ -501,7 +509,10 @@ pub fn analyze(s: &Strategy) -> Result<EvReport> {
     // Reroll actions make the incoming item irrelevant (only rarity matters).
     let canon = |state: u16, c: Class| -> Class {
         if let CState::Act { actions, .. } = &s.states[state as usize] {
-            if matches!(actions.first(), Some(Currency::Alteration | Currency::Chaos | Currency::Scouring)) {
+            if matches!(
+                actions.first(),
+                Some(Action::Orb(Currency::Alteration | Currency::Chaos | Currency::Scouring))
+            ) {
                 return Class { rarity: c.rarity, atoms: 0, op: 0, os: 0 };
             }
         }
@@ -525,7 +536,7 @@ pub fn analyze(s: &Strategy) -> Result<EvReport> {
         }
         let (state, class) = nodes[i];
         let CState::Act { actions, transitions } = &s.states[state as usize] else { unreachable!() };
-        let mut used = [0.0; N_CURRENCY];
+        let mut used = [0.0; N_ACTIONS];
         let mut out: HashMap<(Target, Option<u16>), f64> = HashMap::new();
 
         // 1. Apply the state's actions.
@@ -533,7 +544,8 @@ pub fn analyze(s: &Strategy) -> Result<EvReport> {
         for &cur in actions {
             let mut next: HashMap<Class, f64> = HashMap::new();
             for (c, p) in &dist {
-                match model.apply(cur, *c) {
+                let Action::Orb(orb) = cur else { unreachable!("harvest rejected above") };
+                match model.apply(orb, *c) {
                     Ok(d) => {
                         used[cur.index()] += p;
                         for (c2, q) in d {
@@ -608,7 +620,7 @@ pub fn analyze(s: &Strategy) -> Result<EvReport> {
 
     let mut ends: HashMap<RunEnd, f64> = HashMap::new();
     let mut edges = vec![0.0; s.n_edges()];
-    let mut used = [0.0; N_CURRENCY];
+    let mut used = [0.0; N_ACTIONS];
     let (mut steps, mut restarts) = (0.0, 0.0);
     for (i, d) in data.iter().enumerate() {
         let vi = v[i];

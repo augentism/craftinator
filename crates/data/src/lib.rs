@@ -176,6 +176,8 @@ pub struct Db {
     pub bases: Vec<BaseDef>,
     /// item class -> (influence, tag)
     pub influence_tags: HashMap<String, Vec<(Influence, u32)>>,
+    /// Cluster jewel enchants, by base item name (e.g. "Large Cluster Jewel").
+    pub clusters: HashMap<String, Vec<ClusterSkill>>,
 }
 
 // ---------------------------------------------------------------- raw JSON
@@ -256,7 +258,13 @@ impl Db {
             .parent()
             .and_then(|p| std::fs::read_to_string(p.join("version.txt")).ok())
             .unwrap_or_default();
-        Db::from_json(&read("mods.json")?, &read("base_items.json")?, &read("item_classes.json")?, version.trim())
+        let mut db =
+            Db::from_json(&read("mods.json")?, &read("base_items.json")?, &read("item_classes.json")?, version.trim())?;
+        // Optional: older checkouts may not have it.
+        if let Ok(text) = std::fs::read_to_string(dir.join("cluster_jewels.json")) {
+            db.load_clusters(&text)?;
+        }
+        Ok(db)
     }
 
     /// Build from JSON strings (usable from WASM where there is no filesystem).
@@ -341,6 +349,25 @@ impl Db {
         Ok(db)
     }
 
+    /// Load `cluster_jewels.json` (enchant passive skills per cluster size).
+    pub fn load_clusters(&mut self, json: &str) -> Result<()> {
+        let raw: HashMap<String, RawCluster> = serde_json::from_str(json).context("parsing cluster_jewels.json")?;
+        for c in raw.into_values() {
+            let skills = c
+                .passive_skills
+                .into_iter()
+                .map(|s| ClusterSkill {
+                    tag: self.tags.intern(&s.tag),
+                    id: s.id,
+                    name: s.name,
+                    text: s.stat_text.join(" / "),
+                })
+                .collect();
+            self.clusters.insert(c.name, skills);
+        }
+        Ok(())
+    }
+
     pub fn influence_tag(&self, item_class: &str, inf: Influence) -> Option<u32> {
         self.influence_tags.get(item_class)?.iter().find(|(i, _)| *i == inf).map(|x| x.1)
     }
@@ -367,4 +394,32 @@ impl Db {
         }
         bail!("unknown base item '{name}'. Did you mean: {}", sugg.join(", "))
     }
+}
+
+/// A cluster jewel enchant ("Added Small Passive Skills grant: ...").
+#[derive(Debug, Clone)]
+pub struct ClusterSkill {
+    /// e.g. `affliction_maximum_life`
+    pub id: String,
+    /// e.g. `Life`
+    pub name: String,
+    pub text: String,
+    /// Item tag the enchant adds; cluster notables spawn on these.
+    pub tag: u32,
+}
+
+#[derive(Deserialize)]
+struct RawClusterSkill {
+    id: String,
+    name: String,
+    #[serde(default)]
+    stat_text: Vec<String>,
+    tag: String,
+}
+
+#[derive(Deserialize)]
+struct RawCluster {
+    name: String,
+    #[serde(default)]
+    passive_skills: Vec<RawClusterSkill>,
 }

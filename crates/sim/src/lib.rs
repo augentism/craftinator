@@ -5,7 +5,8 @@
 //! identical regardless of thread count.
 
 use craft_engine::cond::CCond;
-use craft_engine::currency::{self, Currency, N_CURRENCY};
+use craft_engine::action::{Action, N_ACTIONS};
+use craft_engine::currency::{self, Currency};
 use craft_engine::item::Item;
 use craft_engine::pool::Pool;
 use craft_engine::rng::Rng;
@@ -26,7 +27,7 @@ fn chunk_rng(seed: u64, chunk: u64) -> Rng {
 pub struct EndStats {
     pub count: u64,
     pub cost_sum: f64,
-    pub used: [u64; N_CURRENCY],
+    pub used: [u64; N_ACTIONS],
     pub steps: u64,
     /// Total `@restart`s (each one consumes a fresh base).
     pub restarts: u64,
@@ -36,7 +37,7 @@ pub struct EndStats {
 
 impl EndStats {
     fn new() -> Self {
-        EndStats { count: 0, cost_sum: 0.0, used: [0; N_CURRENCY], steps: 0, restarts: 0, costs: Vec::new(), sample: None }
+        EndStats { count: 0, cost_sum: 0.0, used: [0; N_ACTIONS], steps: 0, restarts: 0, costs: Vec::new(), sample: None }
     }
 
     fn add(&mut self, r: &RunResult, cost: f64, keep_costs: bool) {
@@ -73,7 +74,7 @@ impl EndStats {
         self.cost_sum / self.count.max(1) as f64
     }
 
-    pub fn mean_used(&self, c: Currency) -> f64 {
+    pub fn mean_used(&self, c: Action) -> f64 {
         self.used[c.index()] as f64 / self.count.max(1) as f64
     }
 

@@ -261,3 +261,52 @@ pub fn add_random_mod(pool: &Pool, item: &mut Item, rng: &mut Rng) -> bool {
     item.push(pool, rm);
     true
 }
+
+/// Like `add_random_mod`, but each eligible mod's weight is multiplied by
+/// `mult(pool mod index)`; a multiplier of 0 excludes the mod. Used by harvest
+/// crafts (forced types, "more common", "more/less likely", high tiers).
+pub fn add_random_mod_weighted(pool: &Pool, item: &mut Item, rng: &mut Rng, mult: impl Fn(usize) -> f64) -> bool {
+    let open_p = item.open_prefixes(pool) > 0;
+    let open_s = item.open_suffixes(pool) > 0;
+    if !open_p && !open_s {
+        return false;
+    }
+    let weights = pool.weights(item.mask);
+    let eligible = |i: usize| -> f64 {
+        let w = weights[i];
+        if w == 0 {
+            return 0.0;
+        }
+        let pm = &pool.mods[i];
+        let open = match pm.affix {
+            Affix::Prefix => open_p,
+            Affix::Suffix => open_s,
+        };
+        if !open || pm.blocked_by(&item.groups) {
+            0.0
+        } else {
+            w as f64 * mult(i)
+        }
+    };
+    let total: f64 = (0..pool.mods.len()).map(eligible).sum();
+    if total <= 0.0 {
+        return false;
+    }
+    let mut r = rng.unit() * total;
+    let mut pick = None;
+    for i in 0..pool.mods.len() {
+        let w = eligible(i);
+        if w <= 0.0 {
+            continue;
+        }
+        pick = Some(i);
+        if r < w {
+            break;
+        }
+        r -= w;
+    }
+    let Some(pick) = pick else { return false };
+    let rm = roll_mod(pool, pick as u16, rng);
+    item.push(pool, rm);
+    true
+}

@@ -3,6 +3,7 @@ use clap::{Parser, Subcommand};
 use craft_data::{Affix, Db, Influence};
 use craft_engine::calc;
 use craft_engine::cond::{Cond, CondCompiler};
+use craft_engine::action::Action;
 use craft_engine::currency::Currency;
 use craft_engine::display::item_block;
 use craft_engine::pool::Pool;
@@ -47,6 +48,9 @@ enum Cmd {
         /// Only show mods whose id, type, group or text contains this.
         #[arg(long)]
         filter: Option<String>,
+        /// Cluster jewel enchant (passive id or name), e.g. affliction_maximum_life.
+        #[arg(long)]
+        enchant: Option<String>,
     },
     /// Monte Carlo simulation of a strategy file.
     Sim {
@@ -133,12 +137,12 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
         Cmd::Bases { query } => cmd_bases(&load_db(&cli.data)?, &query),
-        Cmd::Mods { base, ilvl, influences, filter } => {
+        Cmd::Mods { base, ilvl, influences, filter, enchant } => {
             let infs = influences
                 .iter()
                 .map(|s| s.parse::<Influence>().map_err(|e| anyhow!(e)))
                 .collect::<Result<Vec<_>>>()?;
-            cmd_mods(&load_db(&cli.data)?, &base, ilvl, &infs, filter.as_deref())
+            cmd_mods(&load_db(&cli.data)?, &base, ilvl, &infs, enchant.as_deref(), filter.as_deref())
         }
         Cmd::Sim { file, runs, seed, threads } => {
             set_threads(threads)?;
@@ -184,8 +188,15 @@ fn cmd_bases(db: &Db, query: &str) -> Result<()> {
     Ok(())
 }
 
-fn cmd_mods(db: &Db, base: &str, ilvl: u32, infs: &[Influence], filter: Option<&str>) -> Result<()> {
-    let pool = Pool::build(db, base, ilvl, infs, Rules::default())?;
+fn cmd_mods(
+    db: &Db,
+    base: &str,
+    ilvl: u32,
+    infs: &[Influence],
+    enchant: Option<&str>,
+    filter: Option<&str>,
+) -> Result<()> {
+    let pool = Pool::build(db, base, ilvl, infs, enchant, Rules::default())?;
     let w = pool.weights(0);
     let side_total = |a: Affix| -> u64 {
         pool.mods.iter().zip(w).filter(|(m, _)| m.affix == a).map(|(_, &w)| w as u64).sum()
@@ -285,10 +296,9 @@ fn cmd_sim(db: &Db, file: &Path, runs: u64, seed: Option<u64>) -> Result<()> {
             print!(", p50 {p50:.1}, p90 {p90:.1}, p99 {p99:.1}");
         }
         println!();
-        let used: Vec<String> = Currency::ALL
-            .iter()
+        let used: Vec<String> = Action::all()
             .filter(|c| e.used[c.index()] > 0)
-            .map(|&c| format!("{c} {:.2}", e.mean_used(c)))
+            .map(|c| format!("{c} {:.2}", e.mean_used(c)))
             .collect();
         if !used.is_empty() {
             println!("   mean currency: {}", used.join(", "));
@@ -384,10 +394,9 @@ fn cmd_ev(db: &Db, file: &Path) -> Result<()> {
         println!("\n== {name}: {:.4}%", 100.0 * p);
         if matches!(end, RunEnd::Outcome(_)) && *p > 0.0 {
             println!("   expected total {unit} per '{name}': {:.3}", per_run / p);
-            let used: Vec<String> = Currency::ALL
-                .iter()
+            let used: Vec<String> = Action::all()
                 .filter(|c| r.used[c.index()] > 0.0)
-                .map(|&c| format!("{c} {:.3}", r.used[c.index()] / p))
+                .map(|c| format!("{c} {:.3}", r.used[c.index()] / p))
                 .collect();
             println!("   currency per '{name}': {}", used.join(", "));
         }

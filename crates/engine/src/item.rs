@@ -106,6 +106,21 @@ impl Item {
         }
     }
 
+    /// Keep only the mods for which `keep` returns true.
+    pub fn retain(&mut self, pool: &Pool, keep: impl Fn(&RolledMod) -> bool) {
+        let mut k = 0;
+        for i in 0..self.len as usize {
+            if keep(&self.mods[i]) {
+                self.mods[k] = self.mods[i];
+                k += 1;
+            }
+        }
+        if k != self.len as usize {
+            self.len = k as u8;
+            self.rebuild(pool);
+        }
+    }
+
     pub fn mods_mut(&mut self) -> &mut [RolledMod] {
         &mut self.mods[..self.len as usize]
     }

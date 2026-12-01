@@ -393,7 +393,7 @@ pub fn import(db: &Db, coe: &CoeData, text: &str) -> Result<Imported> {
     }
 
     // All tiers regardless of item level, for matching tier lists.
-    let full = Pool::build(db, &bitem.name, 100, &influences, Rules::default())
+    let full = Pool::build(db, &bitem.name, 100, &influences, None, Rules::default())
         .with_context(|| format!("base \"{}\" from the export", bitem.name))?;
     let mut ctx = Ctx { coe, types: our_types(db, &full), base: coe_base, cache: HashMap::new(), notes };
 

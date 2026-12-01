@@ -1,0 +1,482 @@
+//! Crafting actions: basic currency orbs plus harvest crafts.
+//!
+//! Harvest mechanics follow Craft of Exile's simulator:
+//! * **Reforge [type]**: remove non-fractured mods, roll one mod of the type,
+//!   then roll the usual mod count. Magic items stay magic, rares stay rare.
+//! * **Reforge+ [type]**: as Reforge, and mods of the type are 10x as likely
+//!   for the remaining rolls.
+//! * **Reforge keeping prefixes/suffixes**: keep one side, reroll the other up
+//!   to the usual mod count.
+//! * **Reforge more/less likely**: keep the mod count (at least 4, or 3 on
+//!   2/2 items); mod types the item had are 10x / 0.1x as likely.
+//! * **Resistance swaps**: a fire/cold/lightning resistance mod becomes the
+//!   same tier of another element.
+//! * **High-tier**: add mods only from the best half of each mod's tiers
+//!   available at the item level (normal → magic with 1 or 2 mods, magic →
+//!   rare adding 2, 3 or 4 mods).
+
+use crate::currency::{self, add_random_mod_weighted, ApplyResult, Currency, N_CURRENCY};
+use crate::item::{roll_mod, Item, Rarity};
+use crate::pool::Pool;
+use crate::rng::Rng;
+use serde::Deserialize;
+use std::collections::HashSet;
+use std::fmt;
+use std::str::FromStr;
+
+/// Harvest mod types, in the order of `pool::HARVEST_TAGS`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum HarvestType {
+    Attack,
+    Attribute,
+    Caster,
+    Chaos,
+    Cold,
+    Critical,
+    Defences,
+    Drop,
+    Elemental,
+    Fire,
+    Life,
+    Lightning,
+    Mana,
+    Minion,
+    Physical,
+    Speed,
+}
+
+impl HarvestType {
+    pub const ALL: [HarvestType; 16] = [
+        HarvestType::Attack,
+        HarvestType::Attribute,
+        HarvestType::Caster,
+        HarvestType::Chaos,
+        HarvestType::Cold,
+        HarvestType::Critical,
+        HarvestType::Defences,
+        HarvestType::Drop,
+        HarvestType::Elemental,
+        HarvestType::Fire,
+        HarvestType::Life,
+        HarvestType::Lightning,
+        HarvestType::Mana,
+        HarvestType::Minion,
+        HarvestType::Physical,
+        HarvestType::Speed,
+    ];
+    #[inline]
+    pub fn bit(self) -> u16 {
+        1 << self as u16
+    }
+    pub fn key(self) -> &'static str {
+        crate::pool::HARVEST_TAGS[self as usize]
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            HarvestType::Attack => "Attack",
+            HarvestType::Attribute => "Attribute",
+            HarvestType::Caster => "Caster",
+            HarvestType::Chaos => "Chaos",
+            HarvestType::Cold => "Cold",
+            HarvestType::Critical => "Critical",
+            HarvestType::Defences => "Defence",
+            HarvestType::Drop => "Drop",
+            HarvestType::Elemental => "Elemental",
+            HarvestType::Fire => "Fire",
+            HarvestType::Life => "Life",
+            HarvestType::Lightning => "Lightning",
+            HarvestType::Mana => "Mana",
+            HarvestType::Minion => "Minion",
+            HarvestType::Physical => "Physical",
+            HarvestType::Speed => "Speed",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Element {
+    Fire,
+    Cold,
+    Lightning,
+}
+
+impl Element {
+    pub const ALL: [Element; 3] = [Element::Fire, Element::Cold, Element::Lightning];
+    fn key(self) -> &'static str {
+        match self {
+            Element::Fire => "fire",
+            Element::Cold => "cold",
+            Element::Lightning => "lightning",
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Element::Fire => "Fire",
+            Element::Cold => "Cold",
+            Element::Lightning => "Lightning",
+        }
+    }
+    /// RePoE mod type of the plain single-element resistance mod.
+    fn mod_type(self) -> &'static str {
+        match self {
+            Element::Fire => "FireResistance",
+            Element::Cold => "ColdResistance",
+            Element::Lightning => "LightningResistance",
+        }
+    }
+}
+
+/// High-tier harvest crafts: (from rarity, to rarity, mods added).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum HighTier {
+    NormalMagic1,
+    NormalMagic2,
+    MagicRare2,
+    MagicRare3,
+    MagicRare4,
+}
+
+impl HighTier {
+    pub const ALL: [HighTier; 5] =
+        [HighTier::NormalMagic1, HighTier::NormalMagic2, HighTier::MagicRare2, HighTier::MagicRare3, HighTier::MagicRare4];
+    fn spec(self) -> (Rarity, Rarity, usize) {
+        match self {
+            HighTier::NormalMagic1 => (Rarity::Normal, Rarity::Magic, 1),
+            HighTier::NormalMagic2 => (Rarity::Normal, Rarity::Magic, 2),
+            HighTier::MagicRare2 => (Rarity::Magic, Rarity::Rare, 2),
+            HighTier::MagicRare3 => (Rarity::Magic, Rarity::Rare, 3),
+            HighTier::MagicRare4 => (Rarity::Magic, Rarity::Rare, 4),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Harvest {
+    Reforge(HarvestType),
+    ReforgePlus(HarvestType),
+    KeepPrefixes,
+    KeepSuffixes,
+    MoreLikely,
+    LessLikely,
+    Resist(Element, Element),
+    HighTier(HighTier),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Action {
+    Orb(Currency),
+    Harvest(Harvest),
+}
+
+/// Number of distinct actions (orbs + harvest crafts): size of usage/price arrays.
+pub const N_ACTIONS: usize = N_CURRENCY + 16 + 16 + 4 + 6 + 5;
+
+const RESIST_PAIRS: [(Element, Element); 6] = [
+    (Element::Fire, Element::Cold),
+    (Element::Fire, Element::Lightning),
+    (Element::Cold, Element::Fire),
+    (Element::Cold, Element::Lightning),
+    (Element::Lightning, Element::Fire),
+    (Element::Lightning, Element::Cold),
+];
+
+impl Action {
+    pub fn index(self) -> usize {
+        match self {
+            Action::Orb(c) => c.index(),
+            Action::Harvest(h) => {
+                N_CURRENCY
+                    + match h {
+                        Harvest::Reforge(t) => t as usize,
+                        Harvest::ReforgePlus(t) => 16 + t as usize,
+                        Harvest::KeepPrefixes => 32,
+                        Harvest::KeepSuffixes => 33,
+                        Harvest::MoreLikely => 34,
+                        Harvest::LessLikely => 35,
+                        Harvest::Resist(a, b) => 36 + RESIST_PAIRS.iter().position(|p| *p == (a, b)).unwrap(),
+                        Harvest::HighTier(t) => 42 + t as usize,
+                    }
+            }
+        }
+    }
+
+    pub fn from_index(i: usize) -> Action {
+        if i < N_CURRENCY {
+            return Action::Orb(Currency::ALL[i]);
+        }
+        let k = i - N_CURRENCY;
+        Action::Harvest(match k {
+            0..=15 => Harvest::Reforge(HarvestType::ALL[k]),
+            16..=31 => Harvest::ReforgePlus(HarvestType::ALL[k - 16]),
+            32 => Harvest::KeepPrefixes,
+            33 => Harvest::KeepSuffixes,
+            34 => Harvest::MoreLikely,
+            35 => Harvest::LessLikely,
+            36..=41 => {
+                let (a, b) = RESIST_PAIRS[k - 36];
+                Harvest::Resist(a, b)
+            }
+            _ => Harvest::HighTier(HighTier::ALL[k - 42]),
+        })
+    }
+
+    pub fn all() -> impl Iterator<Item = Action> {
+        (0..N_ACTIONS).map(Action::from_index)
+    }
+
+    pub fn is_harvest(self) -> bool {
+        matches!(self, Action::Harvest(_))
+    }
+
+    /// Stable JSON name (orbs keep their old names).
+    pub fn name(self) -> String {
+        match self {
+            Action::Orb(c) => c.name().to_string(),
+            Action::Harvest(h) => match h {
+                Harvest::Reforge(t) => format!("harvest_reforge_{}", t.key()),
+                Harvest::ReforgePlus(t) => format!("harvest_reforge_plus_{}", t.key()),
+                Harvest::KeepPrefixes => "harvest_reforge_keep_prefixes".into(),
+                Harvest::KeepSuffixes => "harvest_reforge_keep_suffixes".into(),
+                Harvest::MoreLikely => "harvest_reforge_more_likely".into(),
+                Harvest::LessLikely => "harvest_reforge_less_likely".into(),
+                Harvest::Resist(a, b) => format!("harvest_{}_to_{}", a.key(), b.key()),
+                Harvest::HighTier(t) => match t {
+                    HighTier::NormalMagic1 => "harvest_high_tier_normal_to_magic_1".into(),
+                    HighTier::NormalMagic2 => "harvest_high_tier_normal_to_magic_2".into(),
+                    HighTier::MagicRare2 => "harvest_high_tier_magic_to_rare_2".into(),
+                    HighTier::MagicRare3 => "harvest_high_tier_magic_to_rare_3".into(),
+                    HighTier::MagicRare4 => "harvest_high_tier_magic_to_rare_4".into(),
+                },
+            },
+        }
+    }
+
+    /// Human-readable name for the UI.
+    pub fn label(self) -> String {
+        match self {
+            Action::Orb(c) => c.name().to_string(),
+            Action::Harvest(h) => match h {
+                Harvest::Reforge(t) => format!("Reforge {}", t.label()),
+                Harvest::ReforgePlus(t) => format!("Reforge {}+ (more common)", t.label()),
+                Harvest::KeepPrefixes => "Reforge keeping prefixes".into(),
+                Harvest::KeepSuffixes => "Reforge keeping suffixes".into(),
+                Harvest::MoreLikely => "Reforge, same mod types more likely".into(),
+                Harvest::LessLikely => "Reforge, same mod types less likely".into(),
+                Harvest::Resist(a, b) => format!("{} → {} resistance", a.label(), b.label()),
+                Harvest::HighTier(t) => {
+                    let (from, to, n) = t.spec();
+                    format!(
+                        "High-tier: {:?} → {:?} ({n} mod{})",
+                        from,
+                        to,
+                        if n == 1 { "" } else { "s" }
+                    )
+                    .to_lowercase()
+                    .replacen("high-tier", "High-tier", 1)
+                }
+            },
+        }
+    }
+
+    /// UI grouping.
+    pub fn group(self) -> &'static str {
+        match self {
+            Action::Orb(_) => "Currency",
+            Action::Harvest(Harvest::Reforge(_)) => "Harvest: Reforge",
+            Action::Harvest(Harvest::ReforgePlus(_)) => "Harvest: Reforge+ (type more common)",
+            Action::Harvest(Harvest::Resist(..)) => "Harvest: change resistance",
+            Action::Harvest(Harvest::HighTier(_)) => "Harvest: high-tier",
+            Action::Harvest(_) => "Harvest: other reforges",
+        }
+    }
+}
+
+impl fmt::Display for Action {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.label())
+    }
+}
+
+impl From<Currency> for Action {
+    fn from(c: Currency) -> Action {
+        Action::Orb(c)
+    }
+}
+
+impl FromStr for Action {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        if let Ok(c) = s.parse::<Currency>() {
+            return Ok(Action::Orb(c));
+        }
+        let l = s.to_ascii_lowercase();
+        Action::all().find(|a| a.name() == l).ok_or_else(|| format!("unknown action '{s}'"))
+    }
+}
+
+impl<'de> Deserialize<'de> for Action {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        s.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+/// Check whether `a` can be applied, without changing the item.
+pub fn check(a: Action, pool: &Pool, item: &Item) -> ApplyResult {
+    match a {
+        Action::Orb(c) => currency::check(c, pool, item),
+        Action::Harvest(h) => match h {
+            Harvest::HighTier(t) => {
+                let (from, _, _) = t.spec();
+                if item.rarity != from {
+                    return Err(match from {
+                        Rarity::Normal => "item must be normal",
+                        _ => "item must be magic",
+                    });
+                }
+                Ok(())
+            }
+            _ => {
+                if item.rarity == Rarity::Normal {
+                    Err("item must be magic or rare")
+                } else {
+                    Ok(())
+                }
+            }
+        },
+    }
+}
+
+/// Apply an action. On error the item is unchanged.
+pub fn apply(a: Action, pool: &Pool, item: &mut Item, rng: &mut Rng) -> ApplyResult {
+    let Action::Harvest(h) = a else {
+        let Action::Orb(c) = a else { unreachable!() };
+        return currency::apply(c, pool, item, rng);
+    };
+    check(a, pool, item)?;
+    let count_dist = |item: &Item| -> &[(u8, u32)] {
+        if item.rarity == Rarity::Magic {
+            &pool.rules.magic_mod_count
+        } else {
+            pool.rare_mod_count()
+        }
+    };
+    match h {
+        Harvest::Reforge(t) | Harvest::ReforgePlus(t) => {
+            let mut it = *item;
+            it.clear_unfractured(pool);
+            let n = rng.weighted(count_dist(&it)) as usize;
+            if !add_random_mod_weighted(pool, &mut it, rng, |i| (pool.mods[i].htags & t.bit() != 0) as u8 as f64) {
+                return Err("no mod of that type can roll on this item");
+            }
+            let boost = matches!(h, Harvest::ReforgePlus(_));
+            while it.len() < n {
+                let ok = add_random_mod_weighted(pool, &mut it, rng, |i| {
+                    if boost && pool.mods[i].htags & t.bit() != 0 {
+                        10.0
+                    } else {
+                        1.0
+                    }
+                });
+                if !ok {
+                    break;
+                }
+            }
+            *item = it;
+        }
+        Harvest::KeepPrefixes | Harvest::KeepSuffixes => {
+            let keep = if h == Harvest::KeepPrefixes { craft_data::Affix::Prefix } else { craft_data::Affix::Suffix };
+            let mut it = *item;
+            it.retain(pool, |m| m.fractured || pool.mods[m.pm as usize].affix == keep);
+            let n = rng.weighted(count_dist(&it)) as usize;
+            while it.len() < n {
+                if !add_random_mod_weighted(pool, &mut it, rng, |i| (pool.mods[i].affix != keep) as u8 as f64) {
+                    break;
+                }
+            }
+            *item = it;
+        }
+        Harvest::MoreLikely | Harvest::LessLikely => {
+            let mult = if h == Harvest::MoreLikely { 10.0 } else { 0.1 };
+            // "Same mod type" = same RePoE `type`, i.e. any tier of a mod the item had.
+            let old_types: HashSet<u32> =
+                item.mods().iter().filter(|m| !m.fractured).map(|m| pool.mods[m.pm as usize].mod_type).collect();
+            let type_of = |i: usize| pool.mods[i].mod_type;
+            let min = if pool.max_prefix <= 2 { 3 } else { 4 };
+            let n = item.len().max(if item.rarity == Rarity::Rare { min } else { 1 });
+            let mut it = *item;
+            it.clear_unfractured(pool);
+            while it.len() < n {
+                let ok = add_random_mod_weighted(pool, &mut it, rng, |i| {
+                    if old_types.contains(&type_of(i)) {
+                        mult
+                    } else {
+                        1.0
+                    }
+                });
+                if !ok {
+                    break;
+                }
+            }
+            *item = it;
+        }
+        Harvest::Resist(from, to) => {
+            let idx: Vec<usize> = (0..item.len())
+                .filter(|&k| {
+                    let m = item.mods()[k];
+                    !m.fractured && pool.mod_type_name(m.pm) == from.mod_type()
+                })
+                .collect();
+            if idx.is_empty() {
+                return Err("no resistance mod of that element to change");
+            }
+            let k = idx[rng.below(idx.len() as u64) as usize];
+            let old = &pool.mods[item.mods()[k].pm as usize];
+            // Same tier number of the target element, or the closest available one.
+            let target = (0..pool.mods.len())
+                .filter(|&i| pool.mod_type_name(i as u16) == to.mod_type() && pool.mods[i].affix == old.affix)
+                .min_by_key(|&i| (pool.mods[i].tier as i32 - old.tier as i32).abs() * 2 + (pool.mods[i].tier < old.tier) as i32);
+            let Some(target) = target else { return Err("the target resistance cannot roll on this item") };
+            let mut mods: Vec<_> = item.mods().to_vec();
+            mods[k] = roll_mod(pool, target as u16, rng);
+            let mut it = Item::new(item.rarity);
+            for m in mods {
+                it.push(pool, m);
+            }
+            *item = it;
+        }
+        Harvest::HighTier(t) => {
+            let (_, to, n) = t.spec();
+            let mut it = *item;
+            it.rarity = to;
+            let best_half = |i: usize| {
+                let pm = &pool.mods[i];
+                (pm.avail_rank as u32 <= (pm.avail_count as u32).div_ceil(2)) as u8 as f64
+            };
+            for _ in 0..n {
+                if !add_random_mod_weighted(pool, &mut it, rng, best_half) {
+                    break;
+                }
+            }
+            *item = it;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn index_roundtrip_and_names_unique() {
+        let mut names = HashSet::new();
+        for i in 0..N_ACTIONS {
+            let a = Action::from_index(i);
+            assert_eq!(a.index(), i);
+            assert!(names.insert(a.name()), "duplicate name {}", a.name());
+            assert_eq!(a.name().parse::<Action>().unwrap(), a);
+        }
+        assert_eq!("alt".parse::<Action>().unwrap(), Action::Orb(Currency::Alteration));
+    }
+}

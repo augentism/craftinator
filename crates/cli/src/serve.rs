@@ -3,7 +3,7 @@
 
 use anyhow::{anyhow, bail, Context, Result};
 use craft_data::{Affix, Db, Influence};
-use craft_engine::currency::Currency;
+use craft_engine::action::{Action, N_ACTIONS};
 use craft_engine::display::item_block;
 use craft_engine::pool::Pool;
 use craft_engine::rules::Rules;
@@ -14,12 +14,14 @@ use tiny_http::{Header, Method, Response, Server};
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
 /// Starter strategies shown in the UI's template picker (also usable with `sim`).
-pub const TEMPLATES: [(&str, &str); 5] = [
+pub const TEMPLATES: [(&str, &str); 7] = [
     ("flask-alt-aug", include_str!("../../../examples/flask-alt-aug.json")),
     ("flask-alt-spam", include_str!("../../../examples/flask-alt-spam.json")),
     ("helmet-alt-regal", include_str!("../../../examples/helmet-alt-regal.json")),
     ("chaos-spam-ring", include_str!("../../../examples/chaos-spam-ring.json")),
     ("alch-scour-ring", include_str!("../../../examples/alch-scour-ring.json")),
+    ("cluster-alt-notable", include_str!("../../../examples/cluster-alt-notable.json")),
+    ("harvest-reforge-ring", include_str!("../../../examples/harvest-reforge-ring.json")),
 ];
 
 fn templates() -> Result<Value> {
@@ -41,7 +43,7 @@ fn templates() -> Result<Value> {
     Ok(Value::Array(out))
 }
 
-const CRAFTABLE_DOMAINS: [&str; 4] = ["item", "flask", "jewel", "abyss_jewel"];
+const CRAFTABLE_DOMAINS: [&str; 5] = ["item", "flask", "jewel", "abyss_jewel", "affliction_jewel"];
 
 pub fn serve(
     db: &Db,
@@ -75,10 +77,10 @@ pub fn serve(
                 continue;
             }
             (Method::Get, "/api/bases") => Ok(bases(db, &query_param(query, "q").unwrap_or_default())),
-            (Method::Post, "/api/pool") => pool_info(db, &body),
-            (Method::Post, "/api/sim") => sim(db, &body),
-            (Method::Post, "/api/ev") => ev(db, &body),
-            (Method::Post, "/api/check_cond") => check_cond(db, &body),
+            (Method::Post, "/api/pool") => guarded(|| pool_info(db, &body)),
+            (Method::Post, "/api/sim") => guarded(|| sim(db, &body)),
+            (Method::Post, "/api/ev") => guarded(|| ev(db, &body)),
+            (Method::Post, "/api/check_cond") => guarded(|| check_cond(db, &body)),
             (Method::Post, "/api/import_coe") => (|| -> Result<Value> {
                 if coe.is_none() {
                     coe = Some(crate::coe::CoeData::load(coe_path)?);
@@ -87,6 +89,7 @@ pub fn serve(
                 Ok(json!({ "strategy": imp.strategy, "notes": imp.notes }))
             })(),
             (Method::Get, "/api/templates") => templates(),
+            (Method::Get, "/api/actions") => Ok(actions()),
             (Method::Get, "/api/prices") => Ok(prices.load()),
             (Method::Post, "/api/prices/refresh") => (|| -> Result<Value> {
                 let r: Value = if body.trim().is_empty() { json!({}) } else { serde_json::from_str(&body).context("bad request")? };
@@ -189,6 +192,8 @@ struct PoolReq {
     ilvl: u32,
     #[serde(default)]
     influences: Vec<Influence>,
+    #[serde(default)]
+    enchant: Option<String>,
 }
 fn d86() -> u32 {
     86
@@ -196,7 +201,21 @@ fn d86() -> u32 {
 
 fn pool_info(db: &Db, body: &str) -> Result<Value> {
     let r: PoolReq = serde_json::from_str(body).context("bad pool request")?;
-    let pool = Pool::build(db, &r.base, r.ilvl, &r.influences, Rules::default())?;
+    // Cluster jewels: list the enchants; without one, return just that list.
+    let base_idx = db.find_base(&r.base)?;
+    let enchants: Option<Vec<Value>> = db.clusters.get(&db.bases[base_idx].name).map(|v| {
+        v.iter().map(|s| json!({ "id": s.id, "name": s.name, "text": s.text })).collect()
+    });
+    if enchants.is_some() && r.enchant.as_deref().is_none_or(str::is_empty) {
+        let b = &db.bases[base_idx];
+        return Ok(json!({
+            "needs_enchant": true,
+            "enchants": enchants,
+            "base": { "name": b.name, "item_class": b.item_class, "drop_level": b.drop_level },
+            "mods": [],
+        }));
+    }
+    let pool = Pool::build(db, &r.base, r.ilvl, &r.influences, r.enchant.as_deref(), Rules::default())?;
     let base = &db.bases[pool.base];
     let w = pool.weights(0);
     let mut totals = [0u64; 2];
@@ -238,6 +257,8 @@ fn pool_info(db: &Db, body: &str) -> Result<Value> {
         "max_prefix": if magic_only { 1 } else { pool.max_prefix },
         "max_suffix": if magic_only { 1 } else { pool.max_suffix },
         "influences_allowed": infl,
+        "enchants": enchants,
+        "enchant": pool.enchant,
         "totals": { "prefix": totals[0], "suffix": totals[1] },
         "dyn_tags": pool.dyn_tags.iter().map(|&t| db.tags.name(t)).collect::<Vec<_>>(),
         "mods": mods,
@@ -261,7 +282,7 @@ fn sim(db: &Db, body: &str) -> Result<Value> {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64)
     });
     let rep = craft_sim::simulate(&s, r.runs, seed);
-    let mut total_used = [0u64; craft_engine::currency::N_CURRENCY];
+    let mut total_used = [0u64; N_ACTIONS];
     for e in rep.ends.values() {
         for (a, b) in total_used.iter_mut().zip(e.used) {
             *a += b;
@@ -272,11 +293,10 @@ fn sim(db: &Db, body: &str) -> Result<Value> {
         .iter()
         .map(|(end, e)| {
             let n = e.count.max(1) as f64;
-            let cur = |per: &dyn Fn(Currency) -> f64| -> Value {
-                Currency::ALL
-                    .iter()
+            let cur = |per: &dyn Fn(Action) -> f64| -> Value {
+                Action::all()
                     .filter(|c| total_used[c.index()] > 0)
-                    .map(|&c| (c.name().to_string(), json!(per(c))))
+                    .map(|c| (c.name(), json!(per(c))))
                     .collect::<serde_json::Map<_, _>>()
                     .into()
             };
@@ -330,7 +350,7 @@ struct CheckCondReq {
 /// are errors; matchers that can't match anything are warnings).
 fn check_cond(db: &Db, body: &str) -> Result<Value> {
     let r: CheckCondReq = serde_json::from_str(body).context("invalid condition")?;
-    let pool = Pool::build(db, &r.item.base, r.item.ilvl, &r.item.influences, Rules::default())?;
+    let pool = Pool::build(db, &r.item.base, r.item.ilvl, &r.item.influences, r.item.enchant.as_deref(), Rules::default())?;
     let mut cc = craft_engine::cond::CondCompiler::new(db, &pool, &r.defs);
     cc.compile(&r.cond)?;
     Ok(json!({ "warnings": cc.warnings }))
@@ -381,10 +401,9 @@ fn ev(db: &Db, body: &str) -> Result<Value> {
         .iter()
         .map(|(end, p)| {
             let per = |x: f64| if *p > 0.0 { Some(x / p) } else { None };
-            let cur: serde_json::Map<String, Value> = Currency::ALL
-                .iter()
+            let cur: serde_json::Map<String, Value> = Action::all()
                 .filter(|c| rep.used[c.index()] > 0.0)
-                .map(|&c| (c.name().to_string(), json!(per(rep.used[c.index()]))))
+                .map(|c| (c.name(), json!(per(rep.used[c.index()]))))
                 .collect();
             json!({
                 "label": s.describe_end(end),
@@ -415,4 +434,30 @@ fn ev(db: &Db, body: &str) -> Result<Value> {
         "ends": ends,
         "edges": edges,
     }))
+}
+
+/// Every action the strategy editor can use: orbs and harvest crafts.
+fn actions() -> Value {
+    debug_assert_eq!(Action::all().count(), N_ACTIONS);
+    Value::Array(
+        Action::all()
+            .map(|a| json!({ "name": a.name(), "label": a.label(), "group": a.group(), "harvest": a.is_harvest() }))
+            .collect(),
+    )
+}
+
+/// Run a request handler, turning a panic into an error response so one bad
+/// request can't take the whole UI server down.
+fn guarded(f: impl FnOnce() -> Result<Value>) -> Result<Value> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(r) => r,
+        Err(p) => {
+            let msg = p
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| p.downcast_ref::<&str>().copied())
+                .unwrap_or("unknown panic");
+            Err(anyhow!("internal error (please report): {msg}"))
+        }
+    }
 }

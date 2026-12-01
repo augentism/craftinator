@@ -1,0 +1,17 @@
+{
+  "item": { "base": "Large Cluster Jewel", "ilvl": 84, "enchant": "affliction_fire_damage", "rarity": "normal" },
+  "start": "transmute",
+  "max_steps": 1000000,
+  "states": {
+    "transmute": { "do": ["transmutation"], "transitions": [ { "if": { "any": [ { "has": { "type": "AfflictionNotableBurningBright" } }, { "has": { "type": "AfflictionNotableCremator" } }, { "has": { "type": "AfflictionNotableSmokingRemains" } } ] }, "goto": "done" }, { "goto": "alt" } ] },
+    "alt": { "do": ["alteration"], "transitions": [ { "if": { "any": [ { "has": { "type": "AfflictionNotableBurningBright" } }, { "has": { "type": "AfflictionNotableCremator" } }, { "has": { "type": "AfflictionNotableSmokingRemains" } } ] }, "goto": "done" }, { "goto": "alt" } ] },
+    "done": { "outcome": "success" }
+  },
+  "ui": {
+    "template": {
+      "title": "Cluster: alt for a fire notable",
+      "description": "Large Cluster Jewel with the Fire Damage enchant: transmute, then alt until it has Burning Bright, Cremator or Smoking Remains. Change the enchant to target other notables."
+    },
+    "pos": { "transmute": [30, 60], "alt": [510, 60], "done": [990, 80] }
+  }
+}

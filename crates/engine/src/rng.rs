@@ -54,6 +54,12 @@ impl Rng {
         (m >> 64) as u64
     }
 
+    /// Uniform in `[0, 1)`.
+    #[inline]
+    pub fn unit(&mut self) -> f64 {
+        (self.next_u64() >> 11) as f64 * (1.0 / (1u64 << 53) as f64)
+    }
+
     /// Uniform integer in `lo..=hi`.
     #[inline]
     pub fn range_i32(&mut self, lo: i32, hi: i32) -> i32 {

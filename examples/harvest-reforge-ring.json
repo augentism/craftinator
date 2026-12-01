@@ -1,0 +1,27 @@
+{
+  "item": { "base": "Two-Stone Ring", "ilvl": 84, "rarity": "normal" },
+  "prices": { "alchemy": 0.1, "harvest_reforge_life": 2, "harvest_cold_to_fire": 1 },
+  "start": "alch",
+  "max_steps": 1000000,
+  "states": {
+    "alch": { "do": ["alchemy"], "transitions": [
+      { "if": { "all": [{ "has": { "type": "IncreasedLife", "affix": "prefix", "tier": { "max": 2 } } }, { "has": { "type": "FireResistance", "affix": "suffix", "tier": { "max": 2 } } }] }, "goto": "done" },
+      { "if": { "all": [{ "has": { "type": "IncreasedLife", "affix": "prefix", "tier": { "max": 2 } } }, { "has": { "type": "ColdResistance", "affix": "suffix", "tier": { "max": 2 } } }, { "not": { "has": { "type": "FireResistance", "affix": "suffix", "tier": { "max": 2 } } } }] }, "goto": "swap" },
+      { "goto": "reforge" } ] },
+    "reforge": { "do": ["harvest_reforge_life"], "transitions": [
+      { "if": { "all": [{ "has": { "type": "IncreasedLife", "affix": "prefix", "tier": { "max": 2 } } }, { "has": { "type": "FireResistance", "affix": "suffix", "tier": { "max": 2 } } }] }, "goto": "done" },
+      { "if": { "all": [{ "has": { "type": "IncreasedLife", "affix": "prefix", "tier": { "max": 2 } } }, { "has": { "type": "ColdResistance", "affix": "suffix", "tier": { "max": 2 } } }, { "not": { "has": { "type": "FireResistance", "affix": "suffix", "tier": { "max": 2 } } } }] }, "goto": "swap" },
+      { "goto": "reforge" } ] },
+    "swap": { "do": ["harvest_cold_to_fire"], "transitions": [
+      { "if": { "all": [{ "has": { "type": "IncreasedLife", "affix": "prefix", "tier": { "max": 2 } } }, { "has": { "type": "FireResistance", "affix": "suffix", "tier": { "max": 2 } } }] }, "goto": "done" },
+      { "goto": "reforge" } ] },
+    "done": { "outcome": "success" }
+  },
+  "ui": {
+    "template": {
+      "title": "Ring: harvest reforge life + resistance swap",
+      "description": "Alch, then Harvest 'Reforge Life' until the ring has T1/T2 life and T1/T2 fire resistance. If it lands T1/T2 cold resistance instead, swap cold → fire rather than reforging again. Harvest prices aren't on poe.ninja: set them in the Prices panel."
+    },
+    "pos": { "alch": [30, 60], "reforge": [510, 60], "swap": [510, 470], "done": [990, 200] }
+  }
+}
