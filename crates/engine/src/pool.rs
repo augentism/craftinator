@@ -96,6 +96,8 @@ pub struct Pool {
     pub max_prefix: u8,
     pub max_suffix: u8,
     pub is_jewel: bool,
+    /// Rare mod count distribution for this item (from `rules`).
+    rare_dist: Vec<(u8, u32)>,
     /// Cluster jewel enchant (passive skill id), if any.
     pub enchant: Option<String>,
     /// Names of the mod types present (for crafts that target a type by name).
@@ -320,6 +322,11 @@ impl Pool {
             max_prefix: rules.max_prefixes.unwrap_or(cap),
             max_suffix: rules.max_suffixes.unwrap_or(cap),
             is_jewel,
+            rare_dist: rules.rare_mod_count_for(
+                rules.max_prefixes.unwrap_or(cap),
+                rules.max_suffixes.unwrap_or(cap),
+                is_jewel,
+            ),
             enchant: enchant_id,
             type_names: type_names_map,
             rules,
@@ -347,11 +354,8 @@ impl Pool {
         &db.mods[self.mods[pm as usize].def as usize]
     }
 
+    /// Mod count odds for rare results (Craft of Exile's table for this item's affix caps).
     pub fn rare_mod_count(&self) -> &[(u8, u32)] {
-        if self.is_jewel {
-            &self.rules.jewel_rare_mod_count
-        } else {
-            &self.rules.rare_mod_count
-        }
+        &self.rare_dist
     }
 }

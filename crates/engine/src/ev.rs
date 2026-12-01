@@ -15,7 +15,7 @@
 //! each. Expected visits come from one dense LU solve of (I - Qᵀ) v = e_start.
 
 use crate::cond::Matcher;
-use crate::action::{Action, N_ACTIONS};
+use crate::action::{self, Action, Harvest, N_ACTIONS};
 use crate::currency::{self, Currency};
 use crate::item::{Item, Rarity, RolledMod};
 use crate::pool::{GroupSet, MAX_STATS};
@@ -36,6 +36,13 @@ struct Class {
     os: u8,
 }
 
+/// How harvest crafts change pick weights.
+enum Mode {
+    Normal,
+    /// Only mods with this harvest tag (index into `HARVEST_TAGS`).
+    OnlyTag(usize),
+}
+
 struct Atom {
     affix: Affix,
     weight: f64,
@@ -50,6 +57,8 @@ struct Atom {
     siblings: u128,
     /// For linked atoms: the (affix, groups) key.
     key: Option<(Affix, Vec<u16>)>,
+    /// Weight of member mods carrying each harvest tag (for typed harvest crafts).
+    w_tag: [f64; 16],
 }
 
 #[derive(Default, Clone)]
@@ -58,6 +67,7 @@ struct Bucket {
     removal: f64,
     sets: u32,
     rep: Option<RolledMod>,
+    w_tag: [f64; 16],
 }
 
 #[derive(Clone, Debug)]
@@ -130,7 +140,30 @@ impl<'a> Model<'a> {
         let n = pool.mods.len();
         let weights = pool.weights(base.mask);
         let eligible: Vec<bool> = (0..n).map(|i| weights[i] > 0 && !pool.mods[i].blocked_by(&base.groups)).collect();
-        let relevant: Vec<bool> = (0..n).map(|i| matchers.iter().any(|m| m.ok[i])).collect();
+        // Resistance swaps act on specific mod types: track those mods individually too.
+        let mut swap_types: Vec<&str> = Vec::new();
+        for st in &s.states {
+            if let CState::Act { actions, .. } = st {
+                for a in actions {
+                    if let Action::Harvest(Harvest::Resist(from, to)) = a {
+                        swap_types.push(from.resist_type());
+                        swap_types.push(to.resist_type());
+                    }
+                }
+            }
+        }
+        let relevant: Vec<bool> = (0..n)
+            .map(|i| matchers.iter().any(|m| m.ok[i]) || swap_types.contains(&pool.mod_type_name(i as u16)))
+            .collect();
+        let tag_weights = |i: usize, w: f64| -> [f64; 16] {
+            let mut t = [0.0; 16];
+            for (b, x) in t.iter_mut().enumerate() {
+                if pool.mods[i].htags & (1 << b) != 0 {
+                    *x = w;
+                }
+            }
+            t
+        };
         let mut approximate = false;
         if (0..n).any(|i| eligible[i] && pool.mods[i].adds != 0) {
             approximate = true;
@@ -188,9 +221,10 @@ impl<'a> Model<'a> {
                 for k in 0..MAX_STATS {
                     values[k] = ranges[k].0;
                 }
+                let w = weights[i] as f64 * frac;
                 atoms.push(Atom {
                     affix: pm.affix,
-                    weight: weights[i] as f64 * frac,
+                    weight: w,
                     rep: RolledMod { pm: i as u16, fractured: false, values },
                     conflicts: 0,
                     pm: Some(i as u16),
@@ -198,6 +232,7 @@ impl<'a> Model<'a> {
                     frac,
                     siblings: 0,
                     key: None,
+                    w_tag: tag_weights(i, w),
                 });
             }
             let sib = (first..atoms.len()).fold(0u128, |m, j| if j < 128 { m | 1u128 << j } else { m });
@@ -206,24 +241,36 @@ impl<'a> Model<'a> {
             }
         }
 
-        let mut linked: BTreeMap<(Affix, Vec<u16>), (f64, u16)> = BTreeMap::new();
+        // (weight, representative, per-tag weights, per-type weights)
+        type Lump = (f64, u16, [f64; 16]);
+        let mut linked: BTreeMap<(Affix, Vec<u16>), Lump> = BTreeMap::new();
         let mut other: [BTreeMap<Vec<u16>, f64>; 2] = [BTreeMap::new(), BTreeMap::new()];
         let mut other_rep: [Option<u16>; 2] = [None, None];
+        let mut other_tag = [[0.0f64; 16]; 2];
         for i in 0..n {
             if !eligible[i] || relevant[i] {
                 continue;
             }
             let pm = &pool.mods[i];
             let key = pm.groups().to_vec();
+            let w = weights[i] as f64;
+            let tw = tag_weights(i, w);
             if pm.blocked_by(&rel_groups) {
-                linked.entry((pm.affix, key)).or_insert((0.0, i as u16)).0 += weights[i] as f64;
+                let e = linked.entry((pm.affix, key)).or_insert((0.0, i as u16, [0.0; 16]));
+                e.0 += w;
+                for (acc, x) in e.2.iter_mut().zip(tw) {
+                    *acc += x;
+                }
             } else {
                 let side = (pm.affix == Affix::Suffix) as usize;
-                *other[side].entry(key).or_insert(0.0) += weights[i] as f64;
+                *other[side].entry(key).or_insert(0.0) += w;
                 other_rep[side].get_or_insert(i as u16);
+                for b in 0..16 {
+                    other_tag[side][b] += tw[b];
+                }
             }
         }
-        for ((affix, groups), (w, rep_pm)) in linked {
+        for ((affix, groups), (w, rep_pm, w_tag)) in linked {
             atoms.push(Atom {
                 affix,
                 weight: w,
@@ -234,6 +281,7 @@ impl<'a> Model<'a> {
                 frac: 1.0,
                 siblings: 0,
                 key: Some((affix, groups)),
+                w_tag,
             });
         }
         if atoms.len() > 128 {
@@ -268,6 +316,7 @@ impl<'a> Model<'a> {
                 removal: if total > 0.0 { sq / total } else { 0.0 },
                 sets: other[side].len() as u32,
                 rep: other_rep[side].map(|pm| RolledMod { pm, fractured: false, values: [0; MAX_STATS] }),
+                w_tag: other_tag[side],
             };
         }
         let prefix_mask =
@@ -333,8 +382,21 @@ impl<'a> Model<'a> {
         Ok(c)
     }
 
+    /// Weight of something with total `w` and per-tag weights `tags`, under a pick mode.
+    fn mode_weight(w: f64, tags: &[f64; 16], mode: &Mode) -> f64 {
+        match mode {
+            Mode::Normal => w,
+            Mode::OnlyTag(t) => tags[*t],
+        }
+    }
+
     /// All ways to add one mod: (resulting class, probability). Empty if none can be added.
     fn picks(&self, c: &Class) -> Vec<(Class, f64)> {
+        self.picks_with(c, &Mode::Normal)
+    }
+
+    /// As `picks`, with harvest weight changes.
+    fn picks_with(&self, c: &Class, mode: &Mode) -> Vec<(Class, f64)> {
         let (cp, cs) = self.caps(c.rarity);
         let np = self.base.n_prefix as u32 + (c.atoms & self.prefix_mask).count_ones() + c.op as u32;
         let ns = self.base.n_suffix as u32 + (c.atoms & !self.prefix_mask).count_ones() + c.os as u32;
@@ -342,15 +404,22 @@ impl<'a> Model<'a> {
         let mut opts: Vec<(f64, Class)> = Vec::new();
         for (j, a) in self.atoms.iter().enumerate() {
             let open = if a.affix == Affix::Prefix { open_p } else { open_s };
-            if open && c.atoms & a.conflicts == 0 && a.weight > 0.0 {
-                opts.push((a.weight, Class { atoms: c.atoms | 1u128 << j, ..*c }));
+            let w = Self::mode_weight(a.weight, &a.w_tag, mode);
+            if open && c.atoms & a.conflicts == 0 && w > 0.0 {
+                opts.push((w, Class { atoms: c.atoms | 1u128 << j, ..*c }));
             }
         }
         for side in 0..2 {
             let (open, k) = if side == 0 { (open_p, c.op) } else { (open_s, c.os) };
             let b = &self.buckets[side];
             if open && (k as u32) < b.sets {
-                let w = (b.weight - k as f64 * b.removal).max(0.0);
+                // Removal of earlier picks is approximated (average group weight), scaled to the mode.
+                let full = Self::mode_weight(b.weight, &b.w_tag, mode);
+                let scale = if b.weight > 0.0 { full / b.weight } else { 0.0 };
+                if !matches!(mode, Mode::Normal) && full > 0.0 {
+                    self.used_bucket_approx.set(true);
+                }
+                let w = (full - k as f64 * b.removal * scale).max(0.0);
                 if w > 0.0 {
                     if k > 0 {
                         self.used_bucket_approx.set(true);
@@ -374,14 +443,38 @@ impl<'a> Model<'a> {
 
     /// Roll a target mod count from `dist` and add mods to `c0` until reached.
     fn fill(&self, c0: Class, dist: &[(u8, u32)]) -> Vec<(Class, f64)> {
-        let existing = self.len(&c0);
+        self.fill_with(vec![(c0, 1.0)], dist, &Mode::Normal)
+    }
+
+    /// `fill` starting from a distribution of classes, picking under `mode`.
+    /// The target count is relative to the size of each starting class.
+    fn fill_with(&self, start: Vec<(Class, f64)>, dist: &[(u8, u32)], mode: &Mode) -> Vec<(Class, f64)> {
+        let mut out: HashMap<Class, f64> = HashMap::new();
+        // Group starting classes by size: the number of picks depends on it.
+        let mut by_len: BTreeMap<usize, Vec<(Class, f64)>> = BTreeMap::new();
+        for (c, p) in start {
+            by_len.entry(self.len(&c)).or_default().push((c, p));
+        }
+        for (existing, group) in by_len {
+            for (c, p) in self.fill_from(group, existing, dist, mode) {
+                *out.entry(c).or_insert(0.0) += p;
+            }
+        }
+        out.into_iter().collect()
+    }
+
+    fn fill_from(&self, start: Vec<(Class, f64)>, existing: usize, dist: &[(u8, u32)], mode: &Mode) -> Vec<(Class, f64)> {
         let total: u32 = dist.iter().map(|x| x.1).sum();
         let max_add = dist.iter().map(|&(n, _)| (n as usize).saturating_sub(existing)).max().unwrap_or(0);
-        let mut layers: Vec<HashMap<Class, f64>> = vec![HashMap::from([(c0, 1.0)])];
+        let mut first: HashMap<Class, f64> = HashMap::new();
+        for (c, p) in start {
+            *first.entry(c).or_insert(0.0) += p;
+        }
+        let mut layers: Vec<HashMap<Class, f64>> = vec![first];
         for _ in 0..max_add {
             let mut next: HashMap<Class, f64> = HashMap::new();
             for (c, p) in layers.last().unwrap() {
-                let ps = self.picks(c);
+                let ps = self.picks_with(c, mode);
                 if ps.is_empty() {
                     *next.entry(*c).or_insert(0.0) += p;
                 } else {
@@ -404,6 +497,100 @@ impl<'a> Model<'a> {
 
     fn cleared(&self, rarity: Rarity) -> Class {
         Class { rarity, atoms: 0, op: 0, os: 0 }
+    }
+
+    /// Apply any action (orb or harvest craft) to a class.
+    fn apply_action(&self, a: Action, c: Class) -> std::result::Result<Vec<(Class, f64)>, &'static str> {
+        let h = match a {
+            Action::Orb(orb) => return self.apply(orb, c),
+            Action::Harvest(h) => h,
+        };
+        let pool = &self.s.pool;
+        action::check(a, pool, &self.materialize(&c))?;
+        let rare = pool.rare_mod_count();
+        Ok(match h {
+            // Clear, make rare, one mod of the type, then a normal rare mod count.
+            Harvest::Reforge(t) => {
+                let first = self.picks_with(&self.cleared(Rarity::Rare), &Mode::OnlyTag(t as usize));
+                if first.is_empty() {
+                    return Err("no mod of that type can roll on this item");
+                }
+                self.fill_with(first, rare, &Mode::Normal)
+            }
+            // Add a mod of the type, then remove one of the mods the item had before.
+            Harvest::Augment(t) => {
+                if !pool.influences.is_empty() {
+                    return Err("augment needs a non-influenced item");
+                }
+                let added = self.picks_with(&c, &Mode::OnlyTag(t as usize));
+                if added.is_empty() {
+                    return Err("no room for a mod of that type");
+                }
+                let k = (c.atoms.count_ones() + c.op as u32 + c.os as u32) as f64;
+                if k == 0.0 {
+                    return Err("no other mod to remove");
+                }
+                let mut out: HashMap<Class, f64> = HashMap::new();
+                for (c2, p) in added {
+                    let mut bits = c.atoms;
+                    while bits != 0 {
+                        let j = bits.trailing_zeros();
+                        bits &= bits - 1;
+                        *out.entry(Class { atoms: c2.atoms & !(1u128 << j), ..c2 }).or_insert(0.0) += p / k;
+                    }
+                    if c.op > 0 {
+                        *out.entry(Class { op: c2.op - 1, ..c2 }).or_insert(0.0) += p * c.op as f64 / k;
+                    }
+                    if c.os > 0 {
+                        *out.entry(Class { os: c2.os - 1, ..c2 }).or_insert(0.0) += p * c.os as f64 / k;
+                    }
+                }
+                out.into_iter().collect()
+            }
+            // Change one source-element resistance mod into the same tier of the target element.
+            Harvest::Resist(from, to) => {
+                let mut cands: Vec<(usize, u16)> = Vec::new();
+                let mut bits = c.atoms;
+                while bits != 0 {
+                    let j = bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    let Some(pm) = self.atoms[j].pm else { continue };
+                    if pool.mod_type_name(pm) != from.resist_type() {
+                        continue;
+                    }
+                    let Some(target) = action::resist_target(pool, pm, to) else { continue };
+                    // Skip if the converted mod would conflict with the item's other mods.
+                    let others = self.materialize(&Class { atoms: c.atoms & !(1u128 << j), ..c });
+                    if !pool.mods[target as usize].blocked_by(&others.groups) {
+                        cands.push((j, target));
+                    }
+                }
+                if cands.is_empty() {
+                    return Err("no resistance mod of that element can be changed");
+                }
+                let mut out: HashMap<Class, f64> = HashMap::new();
+                for &(j, target) in &cands {
+                    let base = c.atoms & !(1u128 << j);
+                    // The new mod rolls fresh values: spread over the target's value bins.
+                    for (k, a) in self.atoms.iter().enumerate() {
+                        if a.pm == Some(target) {
+                            let cl = Class { atoms: base | 1u128 << k, ..c };
+                            *out.entry(cl).or_insert(0.0) += a.frac / cands.len() as f64;
+                        }
+                    }
+                }
+                if out.is_empty() {
+                    return Err("the target resistance cannot roll on this item");
+                }
+                out.into_iter().collect()
+            }
+            Harvest::ReforgePlus(_)
+            | Harvest::MoreLikely
+            | Harvest::LessLikely
+            | Harvest::KeepPrefixes
+            | Harvest::KeepSuffixes
+            | Harvest::HighTier(_) => unreachable!("rejected before analysis"),
+        })
     }
 
     fn apply(&self, cur: Currency, c: Class) -> std::result::Result<Vec<(Class, f64)>, &'static str> {
@@ -496,8 +683,14 @@ struct NodeData {
 pub fn analyze(s: &Strategy) -> Result<EvReport> {
     for st in &s.states {
         if let CState::Act { actions, .. } = st {
-            if let Some(a) = actions.iter().find(|a| a.is_harvest()) {
-                bail!("EV does not support harvest crafts yet ({}); use Run simulation", a.label());
+            if let Some(a) = actions.iter().find(|a| {
+                !ev_supports(**a)
+            }) {
+                bail!(
+                    "EV doesn't support '{}': its odds depend on which unrelated mods the item has, which EV \
+                     doesn't track. Use Run simulation",
+                    a.label()
+                );
             }
         }
     }
@@ -511,7 +704,10 @@ pub fn analyze(s: &Strategy) -> Result<EvReport> {
         if let CState::Act { actions, .. } = &s.states[state as usize] {
             if matches!(
                 actions.first(),
-                Some(Action::Orb(Currency::Alteration | Currency::Chaos | Currency::Scouring))
+                Some(
+                    Action::Orb(Currency::Alteration | Currency::Chaos | Currency::Scouring)
+                        | Action::Harvest(Harvest::Reforge(_))
+                )
             ) {
                 return Class { rarity: c.rarity, atoms: 0, op: 0, os: 0 };
             }
@@ -544,8 +740,7 @@ pub fn analyze(s: &Strategy) -> Result<EvReport> {
         for &cur in actions {
             let mut next: HashMap<Class, f64> = HashMap::new();
             for (c, p) in &dist {
-                let Action::Orb(orb) = cur else { unreachable!("harvest rejected above") };
-                match model.apply(orb, *c) {
+                match model.apply_action(cur, *c) {
                     Ok(d) => {
                         used[cur.index()] += p;
                         for (c2, q) in d {
@@ -686,6 +881,24 @@ fn solve(a: &mut [f64], b: &mut [f64], n: usize) -> std::result::Result<Vec<f64>
         x[r] = s / a[r * n + r];
     }
     Ok(x)
+}
+
+
+/// Whether EV can model an action exactly enough. Reforge+ and the more/less
+/// likely reforges re-weight mods by what the item had, including unrelated mods
+/// EV pools together; the other legacy crafts aren't modelled at all.
+fn ev_supports(a: Action) -> bool {
+    !matches!(
+        a,
+        Action::Harvest(
+            Harvest::ReforgePlus(_)
+                | Harvest::MoreLikely
+                | Harvest::LessLikely
+                | Harvest::KeepPrefixes
+                | Harvest::KeepSuffixes
+                | Harvest::HighTier(_)
+        )
+    )
 }
 
 #[cfg(test)]

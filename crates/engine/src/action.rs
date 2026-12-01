@@ -477,7 +477,7 @@ pub fn apply(a: Action, pool: &Pool, item: &mut Item, rng: &mut Rng) -> ApplyRes
             }
             let (k, target) = cands[rng.below(cands.len() as u64) as usize];
             let mut mods: Vec<_> = item.mods().to_vec();
-            mods[k] = roll_mod(pool, target as u16, rng);
+            mods[k] = roll_mod(pool, target, rng);
             let mut it = Item::new(item.rarity);
             for m in mods {
                 it.push(pool, m);
@@ -521,22 +521,6 @@ pub fn apply(a: Action, pool: &Pool, item: &mut Item, rng: &mut Rng) -> ApplyRes
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn index_roundtrip_and_names_unique() {
-        let mut names = HashSet::new();
-        for i in 0..N_ACTIONS {
-            let a = Action::from_index(i);
-            assert_eq!(a.index(), i);
-            assert!(names.insert(a.name()), "duplicate name {}", a.name());
-            assert_eq!(a.name().parse::<Action>().unwrap(), a);
-        }
-        assert_eq!("alt".parse::<Action>().unwrap(), Action::Orb(Currency::Alteration));
-    }
-}
 
 /// The mod a resistance swap turns `pm` into: the target element's mod of the
 /// same tier (or the closest tier available), on the same affix side.
@@ -552,5 +536,22 @@ impl Element {
     /// RePoE type name of the plain resistance mod for this element.
     pub fn resist_type(self) -> &'static str {
         self.mod_type()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn index_roundtrip_and_names_unique() {
+        let mut names = HashSet::new();
+        for i in 0..N_ACTIONS {
+            let a = Action::from_index(i);
+            assert_eq!(a.index(), i);
+            assert!(names.insert(a.name()), "duplicate name {}", a.name());
+            assert_eq!(a.name().parse::<Action>().unwrap(), a);
+        }
+        assert_eq!("alt".parse::<Action>().unwrap(), Action::Orb(Currency::Alteration));
     }
 }

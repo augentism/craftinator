@@ -113,7 +113,9 @@ A craft's chaos price = Σ (lifeforce amount × lifeforce price). For example, R
 75 Wild, and Augment Life = 17,500 Wild + 1 Sacred. Hover a harvest price field for the
 breakdown.
 
-EV (`ev` / Calculate EV) doesn't model harvest yet; use simulation.
+EV (`ev` / Calculate EV) supports Reforge [type], Augment and the resistance swaps. It refuses
+Reforge+ and Reforge more/less likely: those re-weight mods by what the item had, including
+unrelated mods EV doesn't track individually. Use simulation for them.
 
 ## Item spec
 
@@ -278,13 +280,22 @@ and repeated picks from that pool remove their average weight. When that happens
 output says `[approximate]`; the error is typically well under 1%. Run `--verify` to
 check it against Monte Carlo.
 
-## Assumptions to verify
+## Mod counts
 
-These live in `crates/engine/src/rules.rs` and can be overridden in any file via `"rules"`:
+Mod counts copy Craft of Exile's simulator (`affixNumberGeneration`). They live in
+`crates/engine/src/rules.rs` and can be overridden in any file via `"rules"`:
 
-- Magic items roll 1 or 2 mods with equal odds. This matches Craft of Exile (50.6% one-mod over 3544 alts) but has not been checked in game.
-- Rare items roll 4/5/6 mods with weights 8/3/1.
-- Rare jewels roll 3/4 mods with equal odds.
+| item | mods rolled |
+| --- | --- |
+| magic | 1 or 2, 50/50 |
+| rare, 6 affixes max | 4 / 5 / 6 at 8/12, 3/12, 1/12 |
+| rare, 5 affixes max | 4 / 5 at 2/3, 1/3 |
+| rare, 4 affixes max (jewels, cluster jewels) | 3 / 4 at 65% / 35% |
+
+These are Craft of Exile's values, not verified in game.
+
+`tools/coe-reference/` checks the engine against Craft of Exile's own simulator; see
+its README.
 
 Scouring an item that has fractured mods keeps its rarity.
 

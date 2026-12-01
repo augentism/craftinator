@@ -48,7 +48,14 @@ fn ev_matches_simulation() {
         return;
     }
     let db = Db::load(&dir).unwrap();
-    for ex in ["flask-alt-spam.json", "flask-alt-aug.json", "helmet-alt-regal.json", "coe-flask-imported.json"] {
+    for ex in [
+        "flask-alt-spam.json",
+        "flask-alt-aug.json",
+        "helmet-alt-regal.json",
+        "coe-flask-imported.json",
+        "cluster-alt-notable.json",
+        "coe-beta-cluster-imported.json",
+    ] {
         check(&db, ex);
     }
 }
