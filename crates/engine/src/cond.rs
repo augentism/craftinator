@@ -18,7 +18,8 @@
 //! ```
 //!
 //! MATCH: `{"id", "group", "type", "affix", "text", "tier": RANGE,
-//!          "values": {"<stat id>": RANGE}, "fractured": bool}` – all optional,
+//!          "values": {"<stat id>": RANGE}, "fractured": bool, "essence": bool}` – all
+//!          optional,
 //! all given fields must match. `text` is a case-insensitive substring of the
 //! mod text. RANGE is `{"min": x, "max": y}` (both inclusive, both optional).
 
@@ -53,6 +54,9 @@ pub struct ModMatch {
     pub affix: Option<Affix>,
     pub text: Option<String>,
     pub tier: Option<Range>,
+    /// `true`: only essence-only mods (mods only essences add on this item; their tiers
+    /// count among themselves, T1 = the best essence). `false`: exclude them.
+    pub essence: Option<bool>,
     #[serde(default)]
     pub values: BTreeMap<String, Range>,
     pub fractured: Option<bool>,
@@ -308,7 +312,8 @@ impl<'a> CondCompiler<'a> {
                     && mod_type.is_none_or(|t| d.mod_type == t)
                     && mm.affix.is_none_or(|a| d.affix == a)
                     && text.as_ref().is_none_or(|t| d.text.to_lowercase().contains(t.as_str()))
-                    && mm.tier.is_none_or(|r| pm.ladder && r.contains(pm.tier as f64))
+                    && mm.essence.is_none_or(|e| pm.essence_only() == e)
+                    && mm.tier.is_none_or(|r| (pm.ladder || mm.essence == Some(true)) && r.contains(pm.tier as f64))
                     && values.iter().all(|(s, _)| pm.stat_slot(*s).is_some())
             })
             .collect();
@@ -338,6 +343,9 @@ fn describe(mm: &ModMatch) -> String {
     }
     if let Some(r) = &mm.tier {
         parts.push(format!("tier={:?}..{:?}", r.min, r.max));
+    }
+    if let Some(e) = mm.essence {
+        parts.push(format!("essence={e}"));
     }
     format!("{{{}}}", parts.join(", "))
 }

@@ -841,16 +841,18 @@ function indexPool() {
   for (const m of POOL.mods) {
     m.clean = cleanText(m.text);
     byId.set(m.id, m);
-    // Bench mods aren't part of the natural tier ladder; they're picked as "do" actions.
-    if (!m.rollable) continue;
-    const key = m.type + "|" + m.affix;
+    // Bench mods and mods above the item level aren't listed. Essence-only mods get their
+    // own "Essence:" entries (tiers among themselves), like Craft of Exile's essence groups.
+    if (!m.rollable && !m.essence) continue;
+    const ess = !!m.essence;
+    const key = m.type + "|" + m.affix + (ess ? "|essence" : "");
     let t = types.get(key);
-    if (!t) { t = { kind: "type", type: m.type, affix: m.affix, mods: [], weight: 0 }; types.set(key, t); }
+    if (!t) { t = { kind: "type", type: m.type, affix: m.affix, essence: ess, mods: [], weight: 0 }; types.set(key, t); }
     t.mods.push(m); t.weight += m.weight;
   }
   for (const t of types.values()) {
     t.mods.sort((a, b) => a.tier - b.tier);
-    t.text = templ(t.mods[0].clean);
+    t.text = (t.essence ? "Essence: " : "") + templ(t.mods[0].clean);
     t.tierCount = t.mods[0].tier_count;
     t.minTier = t.mods[0].tier;
     t.pct = 100 * t.weight / tot[t.affix];
@@ -866,8 +868,10 @@ function indexPool() {
     m.hay = (m.clean + " " + m.id + " " + m.type + " " + m.name).toLowerCase();
     m.pct = 100 * m.weight / tot[m.affix];
   }
-  POOL_IDX = { types: [...types.values()].sort((a, b) => b.weight - a.weight), byId, typeOf: (type, affix) =>
-    types.get(type + "|" + (affix || "prefix")) || types.get(type + "|suffix") || types.get(type + "|prefix") };
+  const sfx = (ess) => (ess ? "|essence" : "");
+  POOL_IDX = { types: [...types.values()].sort((a, b) => b.weight - a.weight), byId, typeOf: (type, affix, ess) =>
+    types.get(type + "|" + (affix || "prefix") + sfx(ess)) || types.get(type + "|suffix" + sfx(ess))
+      || types.get(type + "|prefix" + sfx(ess)) };
 }
 
 function searchMods(q) {
@@ -879,7 +883,9 @@ function searchMods(q) {
 function renderModOption(o) {
   if (o.kind === "type") {
     return [h("div", {}, h("span", { class: "pill " + (o.affix === "prefix" ? "P" : "S") }, o.affix === "prefix" ? "P" : "S"), " ", o.text),
-      h("div", { class: "sub" }, `${o.type} · any of T${o.minTier}–T${o.tierCount} · ${fmt(o.pct)}% of ${o.affix} weight`)];
+      h("div", { class: "sub" }, o.essence
+        ? `${o.type} · only from essences · T1–T${o.mods.length} (T1 = best essence)`
+        : `${o.type} · any of T${o.minTier}–T${o.tierCount} · ${fmt(o.pct)}% of ${o.affix} weight`)];
   }
   const m = o.mod;
   return [h("div", {}, h("span", { class: "pill " + (m.affix === "prefix" ? "P" : "S") }, m.affix === "prefix" ? "P" : "S"),
@@ -898,7 +904,7 @@ function rangeTxt(r) {
 function matcherTxt(m) {
   let s = "";
   if (m.id) { const mm = POOL_IDX && POOL_IDX.byId.get(m.id); s = mm ? templ(mm.clean) + ` (T${mm.tier})` : m.id; }
-  else if (m.type) { const t = POOL_IDX && POOL_IDX.typeOf(m.type, m.affix); s = t ? t.text : m.type; }
+  else if (m.type) { const t = POOL_IDX && POOL_IDX.typeOf(m.type, m.affix, m.essence); s = t ? t.text : m.type; }
   else if (m.text) s = `"${m.text}"`;
   else if (m.group) s = "group " + m.group;
   else s = "any mod";
@@ -1450,7 +1456,7 @@ function renderLeaf(c, replace, remove, rerender, ctx) {
 }
 
 function matcherLines(m, rerender) {
-  const t = m.type && POOL_IDX ? POOL_IDX.typeOf(m.type, m.affix) : null;
+  const t = m.type && POOL_IDX ? POOL_IDX.typeOf(m.type, m.affix, m.essence) : null;
   const mod = m.id && POOL_IDX ? POOL_IDX.byId.get(m.id) : null;
   if (!(m.type || m.id || m.text)) {
     const host = h("div", { class: "ac" });
@@ -1460,7 +1466,7 @@ function matcherLines(m, rerender) {
       renderItem: renderModOption,
       onPick: (o) => {
         for (const key of Object.keys(m)) delete m[key];
-        if (o.kind === "type") { m.type = o.type; m.affix = o.affix; }
+        if (o.kind === "type") { m.type = o.type; m.affix = o.affix; if (o.essence) m.essence = true; }
         else { m.id = o.mod.id; }
         rerender();
       },
@@ -1473,7 +1479,8 @@ function matcherLines(m, rerender) {
   const desc = h("div", { class: "chosen" },
     affix ? h("span", { class: "pill " + (affix === "prefix" ? "P" : "S") }, affix === "prefix" ? "P" : "S") : null, " ",
     h("span", { class: "t" }, mod ? `T${mod.tier} ` + mod.clean.replace(/\n/g, " / ") : t ? t.text : (m.type || ("text contains \"" + m.text + "\""))),
-    h("div", { class: "muted small" }, mod ? `exact mod ${mod.id}` : t ? `${t.type} · ${fmt(t.pct)}% of ${t.affix} weight` :
+    h("div", { class: "muted small" }, mod ? `exact mod ${mod.id}` : t ? (t.essence ? `${t.type} · only from essences`
+      : `${t.type} · ${fmt(t.pct)}% of ${t.affix} weight`) :
       h("span", { class: "warn" }, "not found on this base")));
   lines.push(cline(desc, h("button", { class: "ghost", title: "Choose a different affix", onclick: () => {
     for (const key of Object.keys(m)) delete m[key]; rerender(); } }, "change")));

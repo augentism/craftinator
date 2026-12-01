@@ -635,6 +635,10 @@ fn v2_element(step: usize, e: &Value, pool: &Pool, db: &Db, notes: &mut Vec<Stri
         if pool.mods.iter().any(|pm| pm.mod_type == ty && !pm.crafted) {
             let mut m = Map::new();
             m.insert("type".into(), json!(db.types.name(ty)));
+            // "<group>_essence" requirements: the essence-only version of the mod.
+            if e["legacy"]["influence"].as_str() == Some("essence") {
+                m.insert("essence".into(), json!(true));
+            }
             if tier > 0 {
                 m.insert("tier".into(), json!({ "max": tier }));
             }

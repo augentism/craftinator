@@ -171,7 +171,9 @@ Exile's simulator:
 1. The essence rerolls the item as a rare with the usual mod count. Rarity follows the game rather
    than Craft of Exile (which doesn't check it): essences work on normal items, and only Shrieking,
    Deafening and special essences can reroll a rare. Never on magic items.
-2. Its mod is always included, even when it's essence-only or above the item level.
+2. Its mod is always included, even when it's essence-only or above the item level. Conditions
+   can target essence-only mods: they're listed as **Essence: …** in the mod search (JSON:
+   `{"has": {"type": "…", "essence": true}}`, with tiers counted among the essence versions).
 3. Fractured mods stay.
 4. It fails if the essence mod would conflict with a mod that stays.
 

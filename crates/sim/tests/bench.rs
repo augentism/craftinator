@@ -292,3 +292,18 @@ fn ev_refuses_start_mods_it_cannot_model() {
     let err = craft_engine::ev::analyze(&s).expect_err("EV should refuse, not guess or panic");
     assert!(err.to_string().contains("can't model"), "{err}");
 }
+
+#[test]
+fn conditions_can_target_essence_only_mods() {
+    let Some(db) = db() else { return };
+    // Essence of Horror's helmet mod only comes from that essence.
+    let json = r#"{"item":{"base":"Hubris Circlet","ilvl":84},"start":"e","states":{
+        "e":{"do":["essence:Essence of Horror"],"transitions":[
+          {"if":{"has":{"type":"SocketedGemsDealMoreElementalDamage","essence":true,"tier":{"max":1}}},"goto":"done"},
+          {"goto":"miss"}]},
+        "done":{"outcome":"hit"},"miss":{"outcome":"miss"}}}"#;
+    let s = Strategy::from_json(&db, json).unwrap();
+    assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+    let r = s.run(&mut Rng::seed(3));
+    assert_eq!(s.describe_end(&r.end), "hit");
+}

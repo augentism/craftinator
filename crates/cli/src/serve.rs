@@ -259,6 +259,7 @@ fn pool_info(db: &Db, body: &str) -> Result<Value> {
                 "tier_count": pm.tier_count,
                 "crafted": pm.crafted,
                 "rollable": pm.rollable,
+                "essence": pm.essence_only(),
                 "level": pm.level,
                 "weight": w[i],
                 "name": d.name,

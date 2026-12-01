@@ -85,6 +85,12 @@ impl PoolMod {
         self.stats().iter().position(|s| s.stat == stat)
     }
     #[inline]
+    /// Only essences add this mod on this item (not a bench mod, not on the natural tier ladder).
+    #[inline]
+    pub fn essence_only(&self) -> bool {
+        !self.ladder && !self.crafted
+    }
+    #[inline]
     pub fn blocked_by(&self, gs: &GroupSet) -> bool {
         self.groups().iter().any(|&g| gs.contains(g))
     }
