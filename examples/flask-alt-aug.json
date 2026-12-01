@@ -1,0 +1,32 @@
+{
+  "item": { "base": "Quicksilver Flask", "ilvl": 85, "rarity": "normal" },
+  "prices": { "transmutation": 0.05, "alteration": 0.1, "augmentation": 0.05 },
+  "defs": {
+    "prefix": { "has": { "type": "FlaskEffectReducedDuration", "affix": "prefix", "tier": { "max": 1 } } },
+    "suffix": { "has": { "type": "FlaskBleedingAndCorruptedBloodImmunityDuringEffect", "affix": "suffix", "tier": { "max": 1 } } }
+  },
+  "start": "transmute",
+  "max_steps": 1000000,
+  "states": {
+    "transmute": { "do": ["transmutation"], "transitions": [{ "goto": "check" }] },
+    "alt": { "do": ["alteration"], "transitions": [{ "goto": "check" }] },
+    "aug": { "do": ["augmentation"], "transitions": [{ "goto": "check" }] },
+    "check": {
+      "note": "no action: route the magic flask",
+      "transitions": [
+        { "if": { "all": [{ "ref": "prefix" }, { "ref": "suffix" }] }, "goto": "done" },
+        { "if": { "all": [{ "ref": "prefix" }, { "open_suffixes": { "min": 1 } }] }, "goto": "aug" },
+        { "if": { "all": [{ "ref": "suffix" }, { "open_prefixes": { "min": 1 } }] }, "goto": "aug" },
+        { "goto": "alt" }
+      ]
+    },
+    "done": { "outcome": "success" }
+  },
+  "ui": {
+    "template": {
+      "title": "Flask: alt + aug for two mods",
+      "description": "Transmute, then alt until the flask has a T1 prefix and/or a T1 suffix you want; augment when one is hit and the other slot is open. The classic magic-item loop."
+    },
+    "pos": { "transmute": [30, 40], "alt": [30, 255], "aug": [30, 470], "check": [480, 150], "done": [930, 180] }
+  }
+}

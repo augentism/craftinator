@@ -1,0 +1,22 @@
+{
+  "item": { "base": "Quicksilver Flask", "ilvl": 85, "rarity": "normal" },
+  "prices": { "transmutation": 0.05, "alteration": 0.1 },
+  "start": "transmute",
+  "max_steps": 1000000,
+  "states": {
+    "transmute": { "do": ["transmutation"], "transitions": [
+      { "if": { "has": { "type": "FlaskUtilityIncreasedDuration", "affix": "prefix", "tier": { "max": 1 } } }, "goto": "done" },
+      { "goto": "alt" } ] },
+    "alt": { "do": ["alteration"], "transitions": [
+      { "if": { "has": { "type": "FlaskUtilityIncreasedDuration", "affix": "prefix", "tier": { "max": 1 } } }, "goto": "done" },
+      { "goto": "alt" } ] },
+    "done": { "outcome": "success" }
+  },
+  "ui": {
+    "template": {
+      "title": "Flask: alt spam for one mod",
+      "description": "The simplest loop: transmute, then alt until one specific mod (T1 increased duration) appears. A good starting point for a single-target craft."
+    },
+    "pos": { "transmute": [30, 60], "alt": [30, 300], "done": [480, 180] }
+  }
+}

@@ -1,34 +1,155 @@
 {
-  "item": { "base": "Hubris Circlet", "ilvl": 86 },
-  "prices": { "transmutation": 0.05, "alteration": 0.08, "augmentation": 0.05, "regal": 0.4 },
+  "item": {
+    "base": "Hubris Circlet",
+    "ilvl": 86
+  },
+  "prices": {
+    "transmutation": 0.05,
+    "alteration": 0.08,
+    "augmentation": 0.05,
+    "regal": 0.4
+  },
   "defs": {
-    "es_pct": { "has": { "type": "LocalEnergyShieldPercent", "tier": { "max": 2 } } },
-    "good_res": { "has": { "affix": "suffix", "text": "resistance", "tier": { "max": 2 } } },
-    "life": { "has": { "type": "IncreasedLife", "tier": { "max": 3 } } }
+    "es_pct": {
+      "has": {
+        "type": "LocalEnergyShieldPercent",
+        "tier": {
+          "max": 2
+        }
+      }
+    },
+    "good_res": {
+      "has": {
+        "affix": "suffix",
+        "text": "resistance",
+        "tier": {
+          "max": 2
+        }
+      }
+    },
+    "life": {
+      "has": {
+        "type": "IncreasedLife",
+        "tier": {
+          "max": 3
+        }
+      }
+    }
   },
   "start": "transmute",
   "states": {
-    "transmute": { "do": ["transmutation"], "transitions": [ { "goto": "check" } ] },
-    "alt":       { "do": ["alteration"],    "transitions": [ { "goto": "check" } ] },
+    "transmute": {
+      "do": [
+        "transmutation"
+      ],
+      "transitions": [
+        {
+          "goto": "check"
+        }
+      ]
+    },
+    "alt": {
+      "do": [
+        "alteration"
+      ],
+      "transitions": [
+        {
+          "goto": "check"
+        }
+      ]
+    },
     "check": {
       "note": "no action: just route the magic item",
       "transitions": [
-        { "if": { "all": [ { "ref": "es_pct" }, { "open_suffixes": { "min": 1 } } ] }, "goto": "aug" },
-        { "if": { "ref": "es_pct" }, "goto": "regal" },
-        { "goto": "alt" }
+        {
+          "if": {
+            "all": [
+              {
+                "ref": "es_pct"
+              },
+              {
+                "open_suffixes": {
+                  "min": 1
+                }
+              }
+            ]
+          },
+          "goto": "aug"
+        },
+        {
+          "if": {
+            "ref": "es_pct"
+          },
+          "goto": "regal"
+        },
+        {
+          "goto": "alt"
+        }
       ]
     },
-    "aug": { "do": ["augmentation"], "transitions": [ { "goto": "regal" } ] },
-    "regal": {
-      "do": ["regal"],
+    "aug": {
+      "do": [
+        "augmentation"
+      ],
       "transitions": [
-        { "if": { "count": { "min": 2, "of": [ { "ref": "good_res" }, { "ref": "life" } ] } }, "goto": "great" },
-        { "if": { "any": [ { "ref": "good_res" }, { "ref": "life" } ] }, "goto": "good" },
-        { "goto": "mediocre" }
+        {
+          "goto": "regal"
+        }
       ]
     },
-    "great": { "outcome": "great base" },
-    "good": { "outcome": "good base" },
-    "mediocre": { "outcome": "mediocre base" }
+    "regal": {
+      "do": [
+        "regal"
+      ],
+      "transitions": [
+        {
+          "if": {
+            "count": {
+              "min": 2,
+              "of": [
+                {
+                  "ref": "good_res"
+                },
+                {
+                  "ref": "life"
+                }
+              ]
+            }
+          },
+          "goto": "great"
+        },
+        {
+          "if": {
+            "any": [
+              {
+                "ref": "good_res"
+              },
+              {
+                "ref": "life"
+              }
+            ]
+          },
+          "goto": "good"
+        },
+        {
+          "goto": "mediocre"
+        }
+      ]
+    },
+    "great": {
+      "outcome": "great base"
+    },
+    "good": {
+      "outcome": "good base"
+    },
+    "mediocre": {
+      "outcome": "mediocre base"
+    }
+  },
+  "ui": {
+    "template": {
+      "title": "Helmet: alt, aug, regal",
+      "description": "Alt a Hubris Circlet until it has T1/T2 % energy shield, augment if a suffix is open, regal, then sort the result into great / good / mediocre outcomes by resistances and life."
+    }
   }
 }

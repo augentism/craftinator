@@ -13,6 +13,34 @@ use serde_json::{json, Value};
 use tiny_http::{Header, Method, Response, Server};
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
+/// Starter strategies shown in the UI's template picker (also usable with `sim`).
+pub const TEMPLATES: [(&str, &str); 5] = [
+    ("flask-alt-aug", include_str!("../../../examples/flask-alt-aug.json")),
+    ("flask-alt-spam", include_str!("../../../examples/flask-alt-spam.json")),
+    ("alt-regal-circlet", include_str!("../../../examples/alt-regal-circlet.json")),
+    ("chaos-spam-ring", include_str!("../../../examples/chaos-spam-ring.json")),
+    ("alch-scour-ring", include_str!("../../../examples/alch-scour-ring.json")),
+];
+
+fn templates() -> Result<Value> {
+    let mut out = Vec::new();
+    for (id, text) in TEMPLATES {
+        let mut strategy: Value = serde_json::from_str(text).with_context(|| format!("template {id}"))?;
+        let meta = strategy["ui"]["template"].take();
+        if let Some(ui) = strategy["ui"].as_object_mut() {
+            ui.remove("template");
+        }
+        out.push(json!({
+            "id": id,
+            "title": meta["title"].as_str().unwrap_or(id),
+            "description": meta["description"].as_str().unwrap_or(""),
+            "base": strategy["item"]["base"],
+            "strategy": strategy,
+        }));
+    }
+    Ok(Value::Array(out))
+}
+
 const CRAFTABLE_DOMAINS: [&str; 4] = ["item", "flask", "jewel", "abyss_jewel"];
 
 pub fn serve(db: &Db, addr: &str, coe_path: &std::path::Path, store: &crate::store::Store) -> Result<()> {
@@ -47,6 +75,7 @@ pub fn serve(db: &Db, addr: &str, coe_path: &std::path::Path, store: &crate::sto
                 let imp = crate::coe::import(db, coe.as_ref().unwrap(), &body)?;
                 Ok(json!({ "strategy": imp.strategy, "notes": imp.notes }))
             })(),
+            (Method::Get, "/api/templates") => templates(),
             (Method::Get, "/api/strategies") => store.list(),
             (Method::Get, "/api/strategies/load") => query_param(query, "name")
                 .ok_or_else(|| anyhow!("missing name"))
@@ -289,4 +318,28 @@ fn check_cond(db: &Db, body: &str) -> Result<Value> {
     let mut cc = craft_engine::cond::CondCompiler::new(db, &pool, &r.defs);
     cc.compile(&r.cond)?;
     Ok(json!({ "warnings": cc.warnings }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use craft_engine::strategy::{Strategy, StrategyFile};
+
+    #[test]
+    fn templates_parse_and_compile() {
+        let list = templates().unwrap();
+        assert_eq!(list.as_array().unwrap().len(), TEMPLATES.len());
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../repoe/data");
+        if !dir.exists() {
+            eprintln!("repoe/data missing; skipping compile check");
+            return;
+        }
+        let db = Db::load(&dir).unwrap();
+        for t in list.as_array().unwrap() {
+            assert!(!t["description"].as_str().unwrap().is_empty(), "{} has no description", t["id"]);
+            let f: StrategyFile = serde_json::from_value(t["strategy"].clone()).unwrap();
+            let s = Strategy::compile(&db, &f).unwrap_or_else(|e| panic!("template {}: {e:#}", t["id"]));
+            assert!(s.warnings.is_empty(), "template {} warnings: {:?}", t["id"], s.warnings);
+        }
+    }
 }

@@ -43,6 +43,10 @@ Update with `git -C repoe pull`. Override the location with `--data DIR` or `CRA
 `craftinator serve`, then open http://127.0.0.1:7878. It is a flowchart editor for strategy
 files:
 
+- **Templates…** offers starter strategies: flask alt+aug, flask alt spam, helmet
+  alt/aug/regal, ring chaos spam, and ring alch & scour. They are the `examples/*.json` files
+  that have a `ui.template` title and description, compiled into the binary; add one to the
+  list in `crates/cli/src/serve.rs` to ship another.
 - Drag nodes by their header.
 - Click a transition's IF box to edit its condition. Mod pickers search the current base's
   affix pool.
