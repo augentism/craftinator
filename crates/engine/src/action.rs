@@ -2,7 +2,7 @@
 //!
 //! Harvest mechanics follow Craft of Exile's simulator:
 //! * **Reforge [type]**: remove non-fractured mods, make the item rare, roll one mod of the type,
-//!   then roll the usual mod count. Magic items stay magic, rares stay rare.
+//!   then roll the usual rare mod count. The result is always rare (Craft of Exile beta).
 //! * **Reforge+ [type]**: as Reforge, and mods of the type are 10x as likely
 //!   for the remaining rolls.
 //! * **Reforge keeping prefixes/suffixes**: keep one side, reroll the other up
@@ -402,7 +402,8 @@ pub fn check(a: Action, pool: &Pool, item: &Item) -> ApplyResult {
     match a {
         Action::Orb(c) => currency::check(c, pool, item),
         Action::Bench(k) => bench_check(pool, item, k),
-        Action::Essence(_) | Action::Fossil(_) => reroll_check(item),
+        Action::Essence(k) => essence_check(pool, item, k),
+        Action::Fossil(_) => reroll_check(item, true),
         Action::RemoveCrafted => {
             if pool.bench_remove.is_none() {
                 Err("the bench can't remove crafted mods from this item")
@@ -666,21 +667,30 @@ fn bench_apply(pool: &Pool, item: &mut Item, rng: &mut Rng, k: u8) -> ApplyResul
 
 
 /// Essences and fossils can't be used on an item with a meta-craft (Craft of
-/// Exile's `no_metamods` constraint); otherwise any rarity works.
-fn reroll_check(item: &Item) -> ApplyResult {
+/// Exile's `no_metamods` constraint). Rarity follows the game, which Craft of Exile
+/// doesn't check: never magic; essences below Shrieking only on normal items.
+fn reroll_check(item: &Item, rare_ok: bool) -> ApplyResult {
     if item.flags != 0 {
-        Err("can't be used on an item with a meta-craft")
-    } else {
-        Ok(())
+        return Err("can't be used on an item with a meta-craft");
     }
+    match item.rarity {
+        Rarity::Magic => Err("item must be normal or rare"),
+        Rarity::Rare if !rare_ok => Err("only Shrieking, Deafening and special essences can reforge a rare item"),
+        _ => Ok(()),
+    }
+}
+
+fn essence_check(pool: &Pool, item: &Item, k: u8) -> ApplyResult {
+    let &(_, rare_ok) = pool.essence_slots.get(k as usize).ok_or("unknown essence")?;
+    reroll_check(item, rare_ok)
 }
 
 /// Essence, as in Craft of Exile: the essence mod must not conflict with what a
 /// reroll keeps; the item becomes rare with the usual mod count, the essence mod
 /// included.
 fn essence_apply(pool: &Pool, item: &mut Item, rng: &mut Rng, k: u8) -> ApplyResult {
-    let &pm = pool.essence_slots.get(k as usize).ok_or("unknown essence")?;
-    reroll_check(item)?;
+    let &(pm, _) = pool.essence_slots.get(k as usize).ok_or("unknown essence")?;
+    essence_check(pool, item, k)?;
     let mut it = *item;
     it.clear_changeable(pool, rng, true);
     let m = &pool.mods[pm as usize];
@@ -710,7 +720,7 @@ fn essence_apply(pool: &Pool, item: &mut Item, rng: &mut Rng, k: u8) -> ApplyRes
 /// each mod's weight multiplied by the fossils' tag effects.
 fn fossil_apply(pool: &Pool, item: &mut Item, rng: &mut Rng, k: u8) -> ApplyResult {
     let mult = pool.fossil_slots.get(k as usize).ok_or("unknown fossil combination")?;
-    reroll_check(item)?;
+    reroll_check(item, true)?;
     let mut it = *item;
     it.clear_changeable(pool, rng, false);
     it.rarity = Rarity::Rare;

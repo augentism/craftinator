@@ -51,6 +51,30 @@ pub fn coe_rare_mod_count(max_affixes: u8) -> Vec<(u8, u32)> {
 }
 
 impl Rules {
+    /// Reject rules the engine can't run: affix caps beyond `item::MAX_MODS`, or empty /
+    /// zero-weight / oversized mod count tables.
+    pub fn validate(&self, max_prefix: u8, max_suffix: u8, rare: &[(u8, u32)]) -> anyhow::Result<()> {
+        use crate::item::MAX_MODS;
+        if max_prefix as usize + max_suffix as usize > MAX_MODS {
+            anyhow::bail!("rules: max_prefixes + max_suffixes is {}, at most {MAX_MODS}", max_prefix + max_suffix);
+        }
+        let check = |name: &str, t: &[(u8, u32)], max: u8| -> anyhow::Result<()> {
+            if t.iter().map(|x| x.1 as u64).sum::<u64>() == 0 {
+                anyhow::bail!("rules: {name} needs at least one entry with a positive weight");
+            }
+            if let Some(&(n, _)) = t.iter().find(|x| x.0 == 0 || x.0 > max) {
+                anyhow::bail!("rules: {name} has {n} mods; it must be between 1 and {max}");
+            }
+            Ok(())
+        };
+        check("magic_mod_count", &self.magic_mod_count, 2)?;
+        check("rare_mod_count", rare, max_prefix + max_suffix)?;
+        if let Some(j) = &self.jewel_rare_mod_count {
+            check("jewel_rare_mod_count", j, max_prefix + max_suffix)?;
+        }
+        Ok(())
+    }
+
     /// The rare mod count distribution for an item with these affix caps.
     pub fn rare_mod_count_for(&self, max_prefix: u8, max_suffix: u8, is_jewel: bool) -> Vec<(u8, u32)> {
         if is_jewel {

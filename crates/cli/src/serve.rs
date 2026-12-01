@@ -73,6 +73,13 @@ pub fn serve(
                 continue;
             }
         }
+        if path.starts_with("/api/") {
+            if let Err(why) = request_allowed(&req, addr) {
+                let body = json!({ "error": why }).to_string();
+                let _ = req.respond(Response::from_string(body).with_status_code(403).with_header(header("application/json")));
+                continue;
+            }
+        }
         let res: Result<Value> = match (req.method(), path) {
             (Method::Get, "/") | (Method::Get, "/index.html") => {
                 let r = Response::from_string(INDEX_HTML).with_header(header("text/html; charset=utf-8"));
@@ -468,7 +475,7 @@ fn actions() -> Value {
     debug_assert_eq!(Action::all().count(), N_ACTIONS);
     Value::Array(
         Action::all()
-            .filter(|a| !matches!(a, Action::Bench(_)))
+            .filter(|a| !matches!(a, Action::Bench(_) | Action::Essence(_) | Action::Fossil(_)))
             .map(|a| json!({ "name": a.name(), "label": a.label(), "group": a.group(), "harvest": a.is_harvest() }))
             .collect(),
     )
@@ -577,4 +584,36 @@ fn essence_list(db: &Db, pool: &Pool) -> Value {
         .collect();
     v.sort_by(|a, b| (a.0, &a.2).cmp(&(b.0, &b.2)));
     Value::Array(v.into_iter().map(|x| x.3).collect())
+}
+
+/// Only the UI itself may use the API. Other websites open in the browser could
+/// otherwise delete strategies or start huge simulations:
+/// * `Host` must name this server (127.0.0.1 / localhost / the bound address), which
+///   stops DNS rebinding. Skipped when listening on all interfaces (0.0.0.0 / ::).
+/// * `Origin`, when sent, must be this server too.
+/// * POSTs must be `Content-Type: application/json`; browsers can't send that
+///   cross-site without a CORS preflight, which this server never approves.
+fn request_allowed(req: &tiny_http::Request, addr: &str) -> std::result::Result<(), &'static str> {
+    let get = |name: &str| {
+        req.headers().iter().find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name)).map(|h| h.value.as_str().to_string())
+    };
+    let port = addr.rsplit(':').next().unwrap_or("");
+    let ip = addr.rsplit_once(':').map_or(addr, |x| x.0);
+    let any_interface = ip == "0.0.0.0" || ip == "[::]" || ip == "::";
+    let ours = |host: &str| {
+        any_interface || host == addr || [format!("127.0.0.1:{port}"), format!("localhost:{port}"), format!("[::1]:{port}")].iter().any(|h| h == host)
+    };
+    match get("Host") {
+        Some(h) if ours(&h) => {}
+        _ => return Err("request refused: unexpected Host"),
+    }
+    if let Some(o) = get("Origin") {
+        if !o.strip_prefix("http://").is_some_and(ours) {
+            return Err("request refused: cross-site request");
+        }
+    }
+    if *req.method() == Method::Post && !get("Content-Type").is_some_and(|c| c.to_ascii_lowercase().starts_with("application/json")) {
+        return Err("request refused: POST needs Content-Type: application/json");
+    }
+    Ok(())
 }

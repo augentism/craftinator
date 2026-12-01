@@ -120,8 +120,9 @@ pub struct Pool {
     pub bench_slots: Vec<u16>,
     /// Essences usable on this base: (index into `Db::essences`, pool mod forced).
     pub essences: Vec<(usize, u16)>,
-    /// Essence pool mods a strategy uses, by `Action::Essence` slot.
-    pub essence_slots: Vec<u16>,
+    /// Essences a strategy uses, by `Action::Essence` slot: (pool mod forced, whether it
+    /// can reroll a rare item, i.e. Shrieking tier or better).
+    pub essence_slots: Vec<(u16, bool)>,
     /// Weight multiplier per pool mod for each fossil combination a strategy uses,
     /// by `Action::Fossil` slot.
     pub fossil_slots: Vec<Vec<f64>>,
@@ -388,6 +389,9 @@ impl Pool {
         // Cluster jewels ("affliction" domain) follow jewel affix limits.
         let is_jewel = domain == "jewel" || domain == "abyss_jewel" || domain == "affliction_jewel";
         let cap = if is_jewel { 2 } else { 3 };
+        let rare_dist =
+            rules.rare_mod_count_for(rules.max_prefixes.unwrap_or(cap), rules.max_suffixes.unwrap_or(cap), is_jewel);
+        rules.validate(rules.max_prefixes.unwrap_or(cap), rules.max_suffixes.unwrap_or(cap), &rare_dist)?;
         Ok(Pool {
             base: base_idx,
             ilvl,
@@ -400,11 +404,7 @@ impl Pool {
             max_prefix: rules.max_prefixes.unwrap_or(cap),
             max_suffix: rules.max_suffixes.unwrap_or(cap),
             is_jewel,
-            rare_dist: rules.rare_mod_count_for(
-                rules.max_prefixes.unwrap_or(cap),
-                rules.max_suffixes.unwrap_or(cap),
-                is_jewel,
-            ),
+            rare_dist,
             enchant: enchant_id,
             type_names: type_names_map,
             bench,

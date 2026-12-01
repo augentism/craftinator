@@ -93,7 +93,7 @@ simulator:
 
 | action name | what it does |
 | --- | --- |
-| `harvest_reforge_<type>` | Reforge with at least one `<type>` mod: remove non-fractured mods, roll one `<type>` mod, then the usual mod count. Magic stays magic, rare stays rare. |
+| `harvest_reforge_<type>` | Reforge with at least one `<type>` mod: remove non-fractured mods, roll one `<type>` mod, then the usual rare mod count. The result is always rare (as in Craft of Exile's beta simulator). |
 | `harvest_reforge_more_likely` / `_less_likely` | A normal rare reroll (random mod count). Mod types the item had are 10× / 0.1× as likely. |
 | `harvest_<from>_to_<to>` (fire/cold/lightning) | Change a resistance mod to another element, same tier. |
 | `harvest_augment_<type>` | Add a `<type>` mod, then remove another random mod. Non-influenced items only. Costs Sacred Lifeforce. Types: attack, caster, chaos, cold, critical, defences, fire, life, lightning, physical, speed. |
@@ -165,13 +165,16 @@ breakdown). EV doesn't model the bench yet; use simulation.
 UI they're in **+ do**, grouped by tier, with the mod they add for the item's class. As in Craft of
 Exile's simulator:
 
-1. The essence works on any rarity and rerolls the item as a rare with the usual mod count.
+1. The essence rerolls the item as a rare with the usual mod count. Rarity follows the game rather
+   than Craft of Exile (which doesn't check it): essences work on normal items, and only Shrieking,
+   Deafening and special essences can reroll a rare. Never on magic items.
 2. Its mod is always included, even when it's essence-only or above the item level.
 3. Fractured mods stay.
 4. It fails if the essence mod would conflict with a mod that stays.
 
 **Fossils** go in `do` as `"fossil:<A>+<B>"` (1 to 4 fossils, short or full names, any order),
-e.g. `"fossil:Frigid+Pristine"`. In the UI, pick **+ do → Choose fossils…**. As in Craft of
+e.g. `"fossil:Frigid+Pristine"`. In the UI, pick **+ do → Choose fossils…**. Like the game, resonators
+work on normal and rare items only. As in Craft of
 Exile's simulator:
 
 1. The item is rerolled as a rare with the usual mod count.
@@ -395,3 +398,19 @@ Scouring an item that has fractured mods keeps its rarity.
 - `crates/engine`: pool, item, currencies, conditions, strategies, calc. No I/O and no threads, so it is WASM-ready for a UI.
 - `crates/sim`: rayon Monte Carlo runner.
 - `crates/cli`: the `craftinator` binary.
+
+### Adding an orb
+
+Each currency is described once, in `crates/engine/src/currency.rs`:
+
+1. Add it to the `currencies!` list: variant and JSON name. That list generates the enum,
+   `Currency::ALL` and `N_CURRENCY`, so none of them can drift apart.
+2. Give it an `OrbSpec` in `Currency::spec`: the rarities it accepts, whether it needs an open
+   affix, and its steps (`Clear`, `SetRarity`, `Fill`, `AddOne`, `RemoveOne`, `RerollValues`,
+   `NormalIfEmpty`).
+
+Simulation, EV and `calc` all interpret those steps, so an orb built from existing steps works
+everywhere at once. A genuinely new kind of effect needs a new `Step`. The compiler then points
+at the three interpreters that have to handle it: `currency::apply_step`, `ev::Model::step` and
+`calc::probability`. Crafts that need per-strategy data (bench, essences, fossils) are `Action`s
+with slots instead; see `action.rs`.

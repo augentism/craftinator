@@ -80,6 +80,9 @@ impl ItemSpec {
 
     pub fn build_item(&self, db: &Db, pool: &Pool) -> Result<Item> {
         let mut item = Item::new(self.rarity);
+        if self.mods.len() > crate::item::MAX_MODS {
+            bail!("starting item has {} mods (at most {})", self.mods.len(), crate::item::MAX_MODS);
+        }
         for sm in &self.mods {
             let pm = pool.lookup(db, &sm.id).ok_or_else(|| {
                 anyhow!("mod '{}' cannot roll on this item (wrong base, influence or item level?)", sm.id)
@@ -90,7 +93,14 @@ impl ItemSpec {
                 Some(v) if v.len() != stats.len() => {
                     bail!("mod '{}' has {} stats but {} values were given", sm.id, stats.len(), v.len())
                 }
-                Some(v) => values[..v.len()].copy_from_slice(v),
+                Some(v) => {
+                    for (k, (x, s)) in v.iter().zip(stats).enumerate() {
+                        if *x < s.min || *x > s.max {
+                            bail!("mod '{}' value #{} is {x}, outside its range {}..{}", sm.id, k + 1, s.min, s.max);
+                        }
+                    }
+                    values[..v.len()].copy_from_slice(v)
+                }
                 None => {
                     for (k, s) in stats.iter().enumerate() {
                         values[k] = s.max;
@@ -373,7 +383,14 @@ impl Strategy {
                 n_edges += transitions.len();
             }
         }
-        let warnings = cc.warnings;
+        let mut warnings = cc.warnings;
+        if f.base_cost > 0.0 && f.prices.is_empty() {
+            warnings.push(
+                "base_cost is only charged when the strategy has prices; costs here count currency \
+                 items, and bases used are reported separately"
+                    .into(),
+            );
+        }
         Ok(Strategy {
             pool,
             start_item,
@@ -552,7 +569,7 @@ fn resolve_action(db: &Db, pool: &mut Pool, slots: &mut SlotNames, a: &str) -> R
             .find(|(k, _)| db.essences[*k].name.eq_ignore_ascii_case(n.trim()) || db.essences[*k].id == n)
             .ok_or_else(|| anyhow!("'{n}' is not an essence that can be used on this item"))?;
         full(pool.essence_slots.len(), "essences")?;
-        pool.essence_slots.push(pm);
+        pool.essence_slots.push((pm, db.essences[k].level >= 6));
         let act = Action::Essence(pool.essence_slots.len() as u8 - 1);
         let e = &db.essences[k];
         (act, format!("essence:{}", e.name), e.name.clone())

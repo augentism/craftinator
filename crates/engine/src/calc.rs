@@ -18,7 +18,7 @@
 //! Not supported: `stat` (summed stat) conditions and divine orbs. Use `sim`.
 
 use crate::cond::{CCond, Matcher};
-use crate::currency::{self, Currency};
+use crate::currency::{self, Currency, Step};
 use crate::item::{Item, Rarity, RolledMod};
 use crate::pool::{GroupSet, Pool, MAX_STATS};
 use anyhow::{anyhow, bail, Result};
@@ -60,56 +60,44 @@ pub fn probability(pool: &Pool, start: &Item, cur: Currency, cond: &CCond) -> Re
     let exact = |p: f64| CalcResult { probability: p, approximate: false, notes: vec![], atoms: 0, memo_states: 0 };
     let as_f = |b: bool| if b { 1.0 } else { 0.0 };
 
-    match cur {
-        Currency::Scouring => {
-            let mut it = *start;
-            currency::scour(pool, &mut it, &mut crate::rng::Rng::seed(0));
-            return Ok(exact(as_f(cond.eval(pool, &it))));
-        }
-        Currency::Annulment => {
-            let idx: Vec<usize> = (0..start.len()).filter(|&i| !start.mods()[i].fractured).collect();
-            let hits: f64 = idx
-                .iter()
-                .map(|&i| {
-                    let mut it = *start;
-                    it.remove_at(i, pool);
-                    as_f(cond.eval(pool, &it))
-                })
-                .sum();
-            return Ok(exact(hits / idx.len() as f64));
-        }
-        Currency::Divine => bail!("calc does not support divine orbs yet; use `sim`"),
-        _ => {}
-    }
-
+    // Walk the orb's steps (see `currency::Step`): clears and rarity changes act on
+    // `base`; the fill / add step becomes the distribution of mods added below.
     let mut base = *start;
     let dist = |d: &[(u8, u32)], existing: usize| -> Vec<(u8, f64)> {
         let total: u32 = d.iter().map(|x| x.1).sum();
         d.iter().map(|&(n, w)| ((n as usize).saturating_sub(existing) as u8, w as f64 / total as f64)).collect()
     };
-    let adds: Vec<(u8, f64)> = match cur {
-        Currency::Transmutation => {
-            base.rarity = Rarity::Magic;
-            dist(&pool.rules.magic_mod_count, base.len())
+    let mut adds: Option<Vec<(u8, f64)>> = None;
+    for &step in cur.spec().steps {
+        match step {
+            Step::Clear => base.clear_unfractured(pool),
+            Step::SetRarity(r) => base.rarity = r,
+            Step::NormalIfEmpty => {
+                if base.is_empty() {
+                    base.rarity = Rarity::Normal;
+                }
+            }
+            Step::Fill(t) => adds = Some(dist(currency::mod_count(pool, t), base.len())),
+            Step::AddOne { .. } => adds = Some(vec![(1, 1.0)]),
+            Step::RemoveOne => {
+                // Exact: each removable mod is equally likely to go.
+                let idx: Vec<usize> = (0..base.len()).filter(|&i| !base.mods()[i].fractured).collect();
+                let hits: f64 = idx
+                    .iter()
+                    .map(|&i| {
+                        let mut it = base;
+                        it.remove_at(i, pool);
+                        as_f(cond.eval(pool, &it))
+                    })
+                    .sum();
+                return Ok(exact(hits / idx.len() as f64));
+            }
+            Step::RerollValues => bail!("calc does not support rerolling values ({cur}) yet; use `sim`"),
         }
-        Currency::Alteration => {
-            base.clear_unfractured(pool);
-            dist(&pool.rules.magic_mod_count, base.len())
-        }
-        Currency::Augmentation | Currency::Exalted => vec![(1, 1.0)],
-        Currency::Regal => {
-            base.rarity = Rarity::Rare;
-            vec![(1, 1.0)]
-        }
-        Currency::Alchemy => {
-            base.rarity = Rarity::Rare;
-            dist(pool.rare_mod_count(), base.len())
-        }
-        Currency::Chaos => {
-            base.clear_unfractured(pool);
-            dist(pool.rare_mod_count(), base.len())
-        }
-        _ => unreachable!(),
+    }
+    // No mods added (e.g. scouring): the result is certain.
+    let Some(adds) = adds else {
+        return Ok(exact(as_f(cond.eval(pool, &base))));
     };
 
     let mut notes = Vec::new();

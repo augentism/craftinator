@@ -204,3 +204,91 @@ fn fossil_weights_follow_craft_of_exile() {
     assert_eq!(s.action_name(Action::Fossil(1)), "fossil:Aetheric+Serrated");
     assert!(Strategy::from_json(&db, r#"{"item":{"base":"Two-Stone Ring","ilvl":84},"start":"a","states":{"a":{"do":["fossil:Glyphic"],"transitions":[{"goto":"a"}]}}}"#).is_err());
 }
+
+#[test]
+fn annul_with_everything_protected_fails_like_craft_of_exile() {
+    let Some(db) = db() else { return };
+    // Prefixes: fractured life + crafted "Suffixes cannot be changed" (locks the suffix
+    // side). Suffixes: multimod + "2 Prefixes cannot be changed" (protects both prefixes).
+    let json = r#"{"item":{"base":"Two-Stone Ring","ilvl":84,"rarity":"rare","mods":[
+        {"id":"IncreasedLife6","fractured":true},
+        {"id":"DexMasterItemGenerationCannotChangeSuffixesC"},
+        {"id":"StrIntMasterItemGenerationCanHaveMultipleCraftedMods"},
+        {"id":"StrMasterItemGenerationCannotChangeTwoPrefixesC"}]},
+        "start":"a","states":{"a":{"do":["annulment"],"transitions":[{"goto":"a"}]}}}"#;
+    let s = Strategy::from_json(&db, json).unwrap();
+    let mut rng = Rng::seed(9);
+    // `check` only sees certain protection (the crafted prefix looks removable)...
+    assert!(action::check(Currency::Annulment.into(), &s.pool, &s.start_item).is_ok());
+    // ...but the 2-prefix lock always protects both prefixes, so nothing can go. Craft
+    // of Exile's annul errors here too; the run ends as a reported failure.
+    for _ in 0..200 {
+        let mut it = s.start_item;
+        assert!(action::apply(Currency::Annulment.into(), &s.pool, &mut it, &mut rng).is_err());
+    }
+}
+
+#[test]
+fn invalid_rules_and_start_items_are_rejected() {
+    let Some(db) = db() else { return };
+    let with = |extra: &str, mods: &str| {
+        Strategy::from_json(
+            &db,
+            &format!(
+                r#"{{"item":{{"base":"Two-Stone Ring","ilvl":84,"rarity":"rare","mods":[{mods}]}},{extra}
+                    "start":"a","states":{{"a":{{"do":["chaos"],"transitions":[{{"goto":"a"}}]}}}}}}"#
+            ),
+        )
+    };
+    assert!(with(r#""rules":{"max_prefixes":5,"max_suffixes":5},"#, "").is_err());
+    assert!(with(r#""rules":{"magic_mod_count":[]},"#, "").is_err());
+    assert!(with(r#""rules":{"rare_mod_count":[[9,1]]},"#, "").is_err());
+    assert!(with("", r#"{"id":"IncreasedLife6","values":[500]}"#).is_err());
+    assert!(with("", r#"{"id":"IncreasedLife6","values":[90]}"#).is_ok());
+}
+
+#[test]
+fn essence_and_fossil_rarity_follow_the_game() {
+    let Some(db) = db() else { return };
+    let s = strat_with(
+        &db,
+        &["essence:Weeping Essence of Greed", "essence:Deafening Essence of Greed", "fossil:Pristine"],
+    );
+    let (weeping, deafening, fossil) = (Action::Essence(0), Action::Essence(1), Action::Fossil(0));
+    let normal = s.start_item;
+    let mut magic = normal;
+    action::apply(Currency::Transmutation.into(), &s.pool, &mut magic, &mut Rng::seed(1)).unwrap();
+    let mut rare = normal;
+    action::apply(Currency::Alchemy.into(), &s.pool, &mut rare, &mut Rng::seed(1)).unwrap();
+    for a in [weeping, deafening, fossil] {
+        assert!(action::check(a, &s.pool, &normal).is_ok());
+        assert!(action::check(a, &s.pool, &magic).is_err(), "{a:?} on a magic item");
+    }
+    assert!(action::check(weeping, &s.pool, &rare).is_err(), "Weeping essence on a rare");
+    assert!(action::check(deafening, &s.pool, &rare).is_ok());
+    assert!(action::check(fossil, &s.pool, &rare).is_ok());
+}
+
+#[test]
+fn ev_refuses_start_mods_it_cannot_model() {
+    let Some(db) = db() else { return };
+    // A rare ring whose starting prefix only essences can add (zero spawn weight).
+    let probe = strat_with(&db, &["chaos"]);
+    let Some(id) = probe
+        .pool
+        .essences
+        .iter()
+        .map(|&(_, pm)| pm)
+        .find(|&pm| !probe.pool.mods[pm as usize].rollable)
+        .map(|pm| probe.pool.def(&db, pm).id.clone())
+    else {
+        panic!("rings should have an essence-only mod");
+    };
+    let json = format!(
+        r#"{{"item":{{"base":"Two-Stone Ring","ilvl":84,"rarity":"rare","mods":[{{"id":"{id}"}}]}},
+            "start":"a","states":{{"a":{{"do":["exalted"],"transitions":[{{"goto":"end"}}]}},"end":{{"outcome":"x"}}}}}}"#
+    );
+    let s = Strategy::from_json(&db, &json).unwrap();
+    let err = craft_engine::ev::analyze(&s).expect_err("EV should refuse, not guess or panic");
+    assert!(err.to_string().contains("can't model"), "{err}");
+}

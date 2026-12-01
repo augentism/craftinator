@@ -16,7 +16,7 @@
 
 use crate::cond::Matcher;
 use crate::action::{self, Action, Harvest, N_ACTIONS};
-use crate::currency::{self, Currency};
+use crate::currency::{self, Currency, Step};
 use crate::item::{Item, Rarity, RolledMod};
 use crate::pool::{GroupSet, MAX_STATS};
 use crate::strategy::{CState, RunEnd, Strategy, RESTART};
@@ -381,10 +381,26 @@ impl<'a> Model<'a> {
                 }
             }
             let pm = &pool.mods[m.pm as usize];
+            let name = format!("{} T{}", pool.mod_type_name(m.pm), pm.tier);
+            if self.atoms.iter().any(|a| a.pm == Some(m.pm)) {
+                // A tracked mod whose values fall outside every tracked range.
+                bail!("EV can't place the starting mod '{name}': its values are outside the mod's ranges");
+            }
             let key = (pm.affix, pm.groups().to_vec());
             if let Some(j) = self.atoms.iter().position(|a| a.key.as_ref() == Some(&key)) {
                 c.atoms |= 1u128 << j;
-            } else if pm.affix == Affix::Prefix {
+                continue;
+            }
+            // Unrelated mods are pooled per side; that only works for mods currency can
+            // roll (the pool's representative stands in for them).
+            let side = (pm.affix != Affix::Prefix) as usize;
+            if !pm.rollable || self.buckets[side].rep.is_none() {
+                bail!(
+                    "EV can't model the starting mod '{name}' (it can't roll from currency on this item). \
+                     Mark it fractured, or use Run simulation"
+                );
+            }
+            if side == 0 {
                 c.op += 1;
             } else {
                 c.os += 1;
@@ -608,34 +624,40 @@ impl<'a> Model<'a> {
     }
 
     fn apply(&self, cur: Currency, c: Class) -> std::result::Result<Vec<(Class, f64)>, &'static str> {
-        let pool = &self.s.pool;
-        currency::check(cur, pool, &self.materialize(&c))?;
-        Ok(match cur {
-            Currency::Transmutation => self.fill(Class { rarity: Rarity::Magic, ..c }, &pool.rules.magic_mod_count),
-            Currency::Alteration => self.fill(self.cleared(Rarity::Magic), &pool.rules.magic_mod_count),
-            Currency::Augmentation | Currency::Exalted => {
+        currency::check(cur, &self.s.pool, &self.materialize(&c))?;
+        // Run the orb's steps over the distribution of classes (see `currency::Step`).
+        let mut dist = vec![(c, 1.0)];
+        for &step in cur.spec().steps {
+            let mut next = Vec::new();
+            for (cl, p) in dist {
+                for (c2, q) in self.step(step, cl)? {
+                    next.push((c2, p * q));
+                }
+            }
+            dist = next;
+        }
+        Ok(dist)
+    }
+
+    /// One orb step on a class: the resulting classes with their probabilities.
+    fn step(&self, step: Step, c: Class) -> std::result::Result<Vec<(Class, f64)>, &'static str> {
+        Ok(match step {
+            Step::Clear => vec![(self.cleared(c.rarity), 1.0)],
+            Step::SetRarity(r) => vec![(Class { rarity: r, ..c }, 1.0)],
+            Step::Fill(t) => self.fill(c, currency::mod_count(&self.s.pool, t)),
+            Step::AddOne { required } => {
                 let p = self.picks(&c);
-                if p.is_empty() {
-                    return Err("no eligible mod to add");
-                }
-                p
-            }
-            Currency::Regal => {
-                let c2 = Class { rarity: Rarity::Rare, ..c };
-                let p = self.picks(&c2);
-                if p.is_empty() {
-                    vec![(c2, 1.0)]
-                } else {
-                    p
+                match (p.is_empty(), required) {
+                    (true, true) => return Err("no eligible mod to add"),
+                    (true, false) => vec![(c, 1.0)],
+                    _ => p,
                 }
             }
-            Currency::Alchemy => self.fill(Class { rarity: Rarity::Rare, ..c }, pool.rare_mod_count()),
-            Currency::Chaos => self.fill(self.cleared(Rarity::Rare), pool.rare_mod_count()),
-            Currency::Scouring => {
-                let r = if self.base.is_empty() { Rarity::Normal } else { c.rarity };
-                vec![(self.cleared(r), 1.0)]
+            Step::NormalIfEmpty => {
+                let empty = c.atoms == 0 && c.op == 0 && c.os == 0 && self.base.is_empty();
+                vec![(if empty { Class { rarity: Rarity::Normal, ..c } } else { c }, 1.0)]
             }
-            Currency::Annulment => {
+            Step::RemoveOne => {
                 let k = (c.atoms.count_ones() + c.op as u32 + c.os as u32) as f64;
                 let mut out = Vec::new();
                 let mut bits = c.atoms;
@@ -652,7 +674,7 @@ impl<'a> Model<'a> {
                 }
                 out
             }
-            Currency::Divine => {
+            Step::RerollValues => {
                 // Each present relevant mod re-rolls into one of its value bins.
                 let mut out = vec![(c, 1.0)];
                 let mut bits = c.atoms;
@@ -720,13 +742,12 @@ pub fn analyze(s: &Strategy) -> Result<EvReport> {
     // Reroll actions make the incoming item irrelevant (only rarity matters).
     let canon = |state: u16, c: Class| -> Class {
         if let CState::Act { actions, .. } = &s.states[state as usize] {
-            if matches!(
-                actions.first(),
-                Some(
-                    Action::Orb(Currency::Alteration | Currency::Chaos | Currency::Scouring)
-                        | Action::Harvest(Harvest::Reforge(_))
-                )
-            ) {
+            let rerolls = match actions.first() {
+                Some(Action::Orb(cur)) => cur.rerolls(),
+                Some(Action::Harvest(Harvest::Reforge(_))) => true,
+                _ => false,
+            };
+            if rerolls {
                 return Class { rarity: c.rarity, atoms: 0, op: 0, os: 0 };
             }
         }
