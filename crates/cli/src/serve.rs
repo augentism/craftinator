@@ -43,11 +43,21 @@ fn templates() -> Result<Value> {
 
 const CRAFTABLE_DOMAINS: [&str; 4] = ["item", "flask", "jewel", "abyss_jewel"];
 
-pub fn serve(db: &Db, addr: &str, coe_path: &std::path::Path, store: &crate::store::Store) -> Result<()> {
+pub fn serve(
+    db: &Db,
+    addr: &str,
+    coe_path: &std::path::Path,
+    store: &crate::store::Store,
+    prices: &crate::prices::PriceStore,
+) -> Result<()> {
     let mut coe: Option<crate::coe::CoeData> = None;
     let server = Server::http(addr).map_err(|e| anyhow!("cannot listen on {addr}: {e}"))?;
     eprintln!("craftinator UI running at http://{addr}  (Ctrl+C to stop)");
     eprintln!("saved strategies: {}", store.dir().display());
+    match prices.load() {
+        Value::Null => eprintln!("prices: none cached yet (use the poe.ninja button)"),
+        p => eprintln!("prices: poe.ninja {} from {}", p["league"].as_str().unwrap_or("?"), prices.path().display()),
+    }
     for mut req in server.incoming_requests() {
         let url = req.url().to_string();
         let (path, query) = url.split_once('?').unwrap_or((url.as_str(), ""));
@@ -77,6 +87,11 @@ pub fn serve(db: &Db, addr: &str, coe_path: &std::path::Path, store: &crate::sto
                 Ok(json!({ "strategy": imp.strategy, "notes": imp.notes }))
             })(),
             (Method::Get, "/api/templates") => templates(),
+            (Method::Get, "/api/prices") => Ok(prices.load()),
+            (Method::Post, "/api/prices/refresh") => (|| -> Result<Value> {
+                let r: Value = if body.trim().is_empty() { json!({}) } else { serde_json::from_str(&body).context("bad request")? };
+                prices.refresh(r["league"].as_str())
+            })(),
             (Method::Get, "/api/strategies") => store.list(),
             (Method::Get, "/api/strategies/load") => query_param(query, "name")
                 .ok_or_else(|| anyhow!("missing name"))

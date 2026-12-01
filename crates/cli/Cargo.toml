@@ -11,6 +11,7 @@ clap.workspace = true
 rayon.workspace = true
 tiny_http = "0.12"
 dirs = "6"
+ureq = "2"
 craft-data.workspace = true
 craft-engine.workspace = true
 craft-sim.workspace = true

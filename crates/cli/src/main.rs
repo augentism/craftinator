@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 mod coe;
+mod prices;
 mod serve;
 mod store;
 
@@ -84,6 +85,9 @@ enum Cmd {
         /// Folder for saved strategies (default: <Documents>/craftinator).
         #[arg(long, env = "CRAFTINATOR_STRATEGIES")]
         strategies_dir: Option<PathBuf>,
+        /// Cached poe.ninja prices file (default: <data dir>/craftinator/poe-ninja-prices.json).
+        #[arg(long, env = "CRAFTINATOR_PRICES")]
+        prices_file: Option<PathBuf>,
         #[arg(long)]
         threads: Option<usize>,
     },
@@ -160,10 +164,11 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Serve { addr, strategies_dir, threads } => {
+        Cmd::Serve { addr, strategies_dir, prices_file, threads } => {
             set_threads(threads)?;
             let store = store::Store::new(strategies_dir.unwrap_or_else(store::default_dir));
-            serve::serve(&load_db(&cli.data)?, &addr, &cli.coe_data, &store)
+            let prices = prices::PriceStore::new(prices_file.unwrap_or_else(prices::default_path));
+            serve::serve(&load_db(&cli.data)?, &addr, &cli.coe_data, &store, &prices)
         }
     }
 }

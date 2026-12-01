@@ -52,6 +52,15 @@ files:
 - Click a transition's IF box to edit its condition. Mod pickers search the current base's
   affix pool.
 - Import and Export use the same JSON format as `craftinator sim`.
+- **Prices:** press **↻ poe.ninja** to fetch current currency prices, in chaos, from poe.ninja's
+  currency exchange. Pick the league in the dropdown; the default is the current softcore
+  league. Prices are saved to `<data dir>/craftinator/poe-ninja-prices.json` (e.g.
+  `~/.local/share/craftinator/`) and loaded at start. They refresh only when you press the
+  button. Override the location with `serve --prices-file` or `CRAFTINATOR_PRICES`.
+  - Empty price fields use the poe.ninja value. Typing a value overrides it for that strategy;
+    saved strategies keep only overrides.
+  - The **chaos / div** toggle switches every price and cost between chaos and divine orbs. It
+    uses poe.ninja's divine rate, or the "1 div =" field if you set one.
 - Name a strategy in the header and press **Save** (or Ctrl+S). Strategies are saved as
   `<name>.json` in `~/Documents/craftinator/` (created on first use; your OS's Documents
   folder; override with `serve --strategies-dir DIR` or `CRAFTINATOR_STRATEGIES`).
