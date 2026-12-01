@@ -79,7 +79,7 @@ pub fn serve(
                 let _ = req.respond(r);
                 continue;
             }
-            (Method::Get, "/api/bases") => Ok(bases(db, &query_param(query, "q").unwrap_or_default())),
+            (Method::Get, "/api/bases") => Ok(bases(db, &query_param(query, "q").unwrap_or_default(), query_param(query, "all").is_some())),
             (Method::Post, "/api/pool") => guarded(|| pool_info(db, &body)),
             (Method::Post, "/api/sim") => guarded(|| sim(db, &body)),
             (Method::Post, "/api/ev") => guarded(|| ev(db, &body)),
@@ -174,7 +174,9 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn bases(db: &Db, q: &str) -> Value {
+/// Craftable released bases matching `q` (substring; 40 best), or all of them with `all`
+/// (the UI fuzzy-searches that list itself).
+fn bases(db: &Db, q: &str, all: bool) -> Value {
     let q = q.to_lowercase();
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
@@ -188,6 +190,13 @@ fn bases(db: &Db, q: &str) -> Value {
         out.push((b.name.to_lowercase() != q, b.name.len(), json!({
             "name": b.name, "item_class": b.item_class, "drop_level": b.drop_level,
         })));
+    }
+    if all {
+        out.sort_by(|a, b| {
+            let k = |v: &Value| (v["item_class"].as_str().unwrap_or("").to_string(), v["name"].as_str().unwrap_or("").to_string());
+            k(&a.2).cmp(&k(&b.2))
+        });
+        return Value::Array(out.into_iter().map(|x| x.2).collect());
     }
     out.sort_by_key(|(not_exact, len, _)| (*not_exact, *len));
     Value::Array(out.into_iter().take(40).map(|x| x.2).collect())

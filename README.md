@@ -46,12 +46,18 @@ files:
 
 - **Templates…** offers starter strategies: flask alt+aug, flask alt spam, helmet
   alt-regal (scour on miss), ring chaos spam, ring alch & scour, large cluster jewel alt for a
-  notable, and ring harvest reforge with a resistance swap. They are the `examples/*.json` files
+  notable, ring harvest reforge with a resistance swap, ring prefix-lock + chaos, ring essence
+  spam and ring fossils. They are the `examples/*.json` files
   that have a `ui.template` title and description, compiled into the binary; add one to the
   list in `crates/cli/src/serve.rs` to ship another.
 - Drag nodes by their header.
 - Click a transition's IF box to edit its condition. Mod pickers search the current base's
   affix pool.
+- Each state's **+ do…** box searches every crafting method: currency, harvest, bench crafts,
+  essences, and **Choose fossils…** for a resonator.
+- Every search box (base item, mods, + do, saved strategies) is fuzzy, fzf-style. The letters
+  you type must appear in order, and word starts rank higher: `mlife` finds "+# to maximum
+  Life", `scr greed` finds Screaming Essence of Greed, `twostn` finds Two-Stone Ring.
 - Import and Export use the same JSON format as `craftinator sim`.
 - **Prices:** press **↻ poe.ninja** to fetch current currency prices, in chaos, from poe.ninja's
   currency exchange. Pick the league in the dropdown; the default is the current softcore

@@ -89,6 +89,7 @@ section h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; co
   padding: 0 2px 0 6px; border-radius: 4px; font-size: 12px; }
 .act.harvest { background: #1f3326; border-color: #3d6b48; color: #a8dcb2; }
 .act.bench { background: #2a2540; border-color: #5a4d8a; color: #c9bdf2; }
+.do-search input { width: 96px; padding: 2px 6px; }
 .act.essence { background: #3a2330; border-color: #7a4560; color: #f0bcd4; }
 .act.fossil { background: #33301f; border-color: #6e6640; color: #e6dcaa; }
 .fossil-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; margin-top: 6px; }
@@ -283,15 +284,16 @@ function actionLabel(name) {
   const a = ACTION_BY_NAME.get(name); return a ? a.label : name;
 }
 function isHarvest(name) { const a = ACTION_BY_NAME.get(name); return !!(a && a.harvest); }
-function actionOptions() {
-  if (!ACTIONS.length) return CURRENCIES.map((c) => h("option", { value: c }, c));
+/** Every action the "+ do" search offers, in menu order: {name, label, group}. */
+function actionChoices() {
+  if (!ACTIONS.length) return CURRENCIES.map((c) => ({ name: c, label: c, group: "Currency" }));
   const groups = new Map();
   const add = (g, a) => { if (!groups.has(g)) groups.set(g, []); groups.get(g).push(a); };
   for (const a of ACTIONS) add(a.group, a);
   for (const b of (POOL && POOL.bench) || []) add(b.group, { name: b.name, label: b.text + benchCostText(b.cost) });
   if (POOL && POOL.fossils && POOL.fossils.length) add("Fossils", { name: "__fossil__", label: "Choose fossils…" });
   for (const e of (POOL && POOL.essences) || []) add(e.group, { name: e.name, label: `${e.label}: ${e.text}` });
-  return [...groups].map(([g, as]) => h("optgroup", { label: g }, as.map((a) => h("option", { value: a.name }, a.label))));
+  return [...groups].flatMap(([g, as]) => as.map((a) => ({ name: a.name, label: a.label, group: g })));
 }
 function benchCostText(cost) { return cost && cost.length ? `  (${cost.map(([n, k]) => `${k} ${n}`).join(", ")})` : ""; }
 /** Chaos price of one currency item by its in-game name. */
@@ -661,6 +663,54 @@ function costFmt(chaos) {
   return useDiv() ? fmt(chaos / divRate(), 3) : fmt(chaos, 2);
 }
 
+// ------------------------------------------------------------------ fuzzy search
+/** fzf-style score of one query token against `text` (higher is better), or null.
+ * The token's letters must appear in order; matches at word starts and in runs score
+ * higher, gaps cost a little. Tries every start so the best alignment wins. */
+function fuzzyToken(tok, text) {
+  const n = tok.length;
+  if (!n) return 0;
+  const isWordStart = (i) => i === 0 || !/[a-z0-9]/.test(text[i - 1]) || (/[a-z]/.test(text[i - 1]) && /[0-9]/.test(text[i]));
+  let best = null;
+  for (let s = text.indexOf(tok[0]); s !== -1; s = text.indexOf(tok[0], s + 1)) {
+    let score = 0, ti = 0, prev = -2;
+    for (let i = s; i < text.length && ti < n; i++) {
+      if (text[i] !== tok[ti]) continue;
+      score += 1;
+      if (i === prev + 1) score += 5;
+      if (isWordStart(i)) score += ti === 0 ? 10 : 6;
+      if (prev >= 0) score -= Math.min(3, (i - prev - 1) * 0.2);
+      prev = i; ti++;
+    }
+    if (ti < n) break; // later starts can't match either
+    if (s === 0) score += 4;
+    if (best === null || score > best) best = score;
+  }
+  if (best !== null && text.includes(tok)) best += 8 + n;
+  return best;
+}
+/** Score a whole query (whitespace-separated tokens, all must match) against `text`. */
+function fuzzyScore(query, text) {
+  const toks = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const t = text.toLowerCase();
+  let total = 0;
+  for (const tok of toks) {
+    const s = fuzzyToken(tok, t);
+    if (s === null) return null;
+    total += s;
+  }
+  return total - t.length * 0.01;
+}
+/** Items matching `query`, best first (ties keep their original order). `hay(item)`
+ * gives the searchable text; an empty query keeps everything in order. */
+function fuzzyFilter(items, query, hay, limit = Infinity) {
+  if (!query.trim()) return items.slice(0, limit);
+  const scored = [];
+  items.forEach((it, i) => { const s = fuzzyScore(query, hay(it)); if (s !== null) scored.push([s, i, it]); });
+  scored.sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+  return scored.slice(0, limit).map((x) => x[2]);
+}
+
 function makeAutocomplete(host, { placeholder, search, renderItem, onPick, onText }) {
   const input = h("input", { placeholder, autocomplete: "off", spellcheck: "false" });
   const list = h("div", { class: "ac-list", style: "display:none" });
@@ -694,8 +744,13 @@ function makeAutocomplete(host, { placeholder, search, renderItem, onPick, onTex
   input.addEventListener("input", () => { onText && onText(input.value); update(); });
   input.addEventListener("focus", update);
   input.addEventListener("blur", () => setTimeout(close, 100));
-  // The list is position:fixed, so close it when anything else scrolls.
-  addEventListener("scroll", (e) => { if (e.target !== list) close(); }, true);
+  // The list is position:fixed, so close it when anything else scrolls. Nodes are
+  // re-rendered often: drop the listener once this input is gone.
+  const onScroll = (e) => {
+    if (!input.isConnected) { removeEventListener("scroll", onScroll, true); return; }
+    if (e.target !== list) close();
+  };
+  addEventListener("scroll", onScroll, true);
   input.addEventListener("keydown", (e) => {
     if (list.style.display === "none") return;
     if (e.key === "ArrowDown") { sel = Math.min(sel + 1, items.length - 1); show(); e.preventDefault(); }
@@ -706,9 +761,13 @@ function makeAutocomplete(host, { placeholder, search, renderItem, onPick, onTex
   return { input, setText: (t) => { input.value = t; }, focus: () => input.focus() };
 }
 
+let ALL_BASES = null; // every craftable base, loaded once for fuzzy search
 const baseAc = makeAutocomplete($("#baseAc"), {
   placeholder: "Search base item…",
-  search: async (q) => { try { return await api("/api/bases?q=" + encodeURIComponent(q)); } catch { return []; } },
+  search: async (q) => {
+    if (!ALL_BASES) { try { ALL_BASES = await api("/api/bases?all=1"); } catch { return []; } }
+    return fuzzyFilter(ALL_BASES, q, (b) => b.name + " · " + b.item_class, 40);
+  },
   renderItem: (b) => [h("div", {}, b.name), h("div", { class: "sub" }, `${b.item_class} · drop lvl ${b.drop_level}`)],
   onPick: (b, input) => { input.value = b.name; S.item.base = b.name; S.item.influences = []; delete S.item.enchant; changed(); refreshPool(); },
 });
@@ -801,7 +860,7 @@ function indexPool() {
       x.min = Math.min(x.min, s.min); x.max = Math.max(x.max, s.max); stats.set(s.id, x);
     }
     t.stats = [...stats.values()];
-    t.hay = (t.text + " " + t.type + " " + t.mods.map((m) => m.id + " " + m.name).join(" ")).toLowerCase();
+    t.hay = t.text + " · " + t.type + " · " + t.mods.map((m) => m.name).join(" ");
   }
   for (const m of POOL.mods) {
     m.hay = (m.clean + " " + m.id + " " + m.type + " " + m.name).toLowerCase();
@@ -813,10 +872,9 @@ function indexPool() {
 
 function searchMods(q) {
   if (!POOL_IDX) return [];
-  const toks = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const ok = (hay) => toks.every((t) => hay.includes(t));
   // Only mod types: a specific tier is chosen afterwards with the tier selector.
-  return POOL_IDX.types.filter((t) => ok(t.hay)).slice(0, 80);
+  // Fuzzy: text first (it counts most), then the RePoE type and mod ids/names.
+  return fuzzyFilter(POOL_IDX.types, q, (t) => t.hay, 80);
 }
 function renderModOption(o) {
   if (o.kind === "type") {
@@ -919,13 +977,18 @@ function renderNode(name) {
     st.do.forEach((c, k) => acts.append(h("span", { class: "act" + (isHarvest(c) ? " harvest" : isBench(c) ? " bench" : c.startsWith("essence:") ? " essence" : c.startsWith("fossil:") ? " fossil" : ""), title: c }, actionLabel(c),
       h("button", { title: "remove", onclick: () => { st.do.splice(k, 1); changed(); render(); } }, "×"))));
     if (!st.do.length) acts.append(h("span", { class: "muted small", style: "font-style:italic" }, "nothing (check only)"));
-    acts.append(h("select", { title: "Add a currency or harvest craft applied when entering this state", style: "width:66px",
-      onchange: (e) => {
-        const v = e.target.value; if (!v) return;
-        if (v === "__fossil__") { e.target.value = ""; openFossils((name) => { st.do.push(name); changed(); render(); renderPrices(); }); return; }
-        st.do.push(v); changed(); render(); renderPrices();
-      } },
-      h("option", { value: "" }, "+ do"), actionOptions()));
+    const add = (name) => { st.do.push(name); changed(); render(); renderPrices(); };
+    const doHost = h("span", { class: "do-search", title: "Search currencies, harvest crafts, bench crafts, essences and fossils (fuzzy: 'scr greed', 'reforge li')" });
+    acts.append(doHost);
+    makeAutocomplete(doHost, {
+      placeholder: "+ do…",
+      search: async (q) => fuzzyFilter(actionChoices(), q, (a) => a.label + " · " + a.group, 400),
+      renderItem: (a) => [h("div", {}, a.label), h("div", { class: "sub" }, a.group)],
+      onPick: (a, input) => {
+        input.value = ""; input.blur();
+        if (a.name === "__fossil__") openFossils(add); else add(a.name);
+      },
+    });
     body.append(acts, h("div", { class: "then muted small" }, "then go to the first match:"));
     st.transitions.forEach((t, i) => body.append(renderTransition(name, st, t, i)));
     body.append(h("div", { class: "addrow" },
@@ -1749,8 +1812,7 @@ async function openBrowser() {
   let data = null;
   const draw = () => {
     list.innerHTML = "";
-    const q = filter.value.trim().toLowerCase();
-    const rows = data.strategies.filter((s) => !q || s.name.toLowerCase().includes(q) || s.base.toLowerCase().includes(q));
+    const rows = fuzzyFilter(data.strategies, filter.value, (s) => s.name + " · " + s.base);
     if (!rows.length) list.append(h("div", { class: "muted", style: "padding:12px" },
       data.strategies.length ? "No match." : "No saved strategies yet. Name one in the header and press Save."));
     for (const s of rows) {
