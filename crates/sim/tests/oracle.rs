@@ -59,6 +59,9 @@ fn matches_craft_of_exile() {
         ("coe-beta-fossil-imported.json", "fossil:Frigid+Pristine", 2.206, 0.07),
         // Sanctified + Pristine + Aetheric + Serrated until T1 life and an attack mod.
         ("coe-beta-fossilmix-imported.json", "fossil:Aetheric+Pristine+Sanctified+Serrated", 93.052, 0.07),
+        // Convoking Wand, Corroded + Jagged + Metallic + Shuddering (positives cancelled by
+        // negatives, e.g. Jagged physical x10 vs Metallic "no physical") until both gem levels.
+        ("coe-beta-wand-imported.json", "fossil:Corroded+Jagged+Metallic+Shuddering", 11.899, 0.07),
     ];
     let mut failures = Vec::new();
     for &(example, action, coe, tol) in cases {
