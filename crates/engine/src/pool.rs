@@ -67,6 +67,11 @@ pub struct PoolMod {
     pub ladder: bool,
     /// Meta-craft effects of this mod (`meta::*` bits).
     pub meta: u16,
+    /// Spawns only through an influence (Orb of Dominance acts on these).
+    pub influenced: bool,
+    /// What Orb of Dominance turns this mod into: one tier up, or the elevated version
+    /// of a T1 (`None`: its values are rerolled instead).
+    pub upgrade: Option<u16>,
     stats: [StatRoll; MAX_STATS],
     n_stats: u8,
 }
@@ -268,10 +273,42 @@ impl Pool {
                 extra.push(d);
             }
         }
+        // Orb of Dominance: influenced mods spawn on one of this class's influence tags. Each
+        // influenced top tier (T1) has an elevated version, Craft of Exile's `elevations`:
+        // the type's "…Maven" mod. Those join the pool with zero weight and count as T1.
+        let infl_tags: HashSet<u32> =
+            db.influence_tags.get(&base.item_class).map(|v| v.iter().map(|x| x.1).collect()).unwrap_or_default();
+        let is_influenced = |m: &ModDef| m.spawn.iter().any(|(t, w)| *w > 0 && infl_tags.contains(t));
+        let mut elevated_of: HashMap<u32, u32> = HashMap::new(); // T1 def -> elevated def
+        if !infl_tags.is_empty() {
+            let maven: HashMap<(u32, Affix), u32> = (0..db.mods.len() as u32)
+                .filter(|&i| {
+                    let m = &db.mods[i as usize];
+                    m.domain == base.domain && m.id.ends_with("Maven")
+                })
+                .map(|i| ((db.mods[i as usize].mod_type, db.mods[i as usize].affix), i))
+                .collect();
+            for (i, _) in &kept {
+                let m = &db.mods[*i as usize];
+                if tier_of[i].0 == 1 && is_influenced(m) {
+                    if let Some(&e) = maven.get(&(m.mod_type, m.affix)) {
+                        elevated_of.insert(*i, e);
+                    }
+                }
+            }
+        }
+        let elevated_set: HashSet<u32> = elevated_of.values().copied().collect();
+        for (&top, &e) in &elevated_of {
+            if !extra.contains(&e) {
+                extra.push(e);
+            }
+            let n = tier_of[&top].1;
+            tier_of.insert(e, (1, n));
+        }
         {
             // Tier the extra mods that aren't on a natural ladder among themselves.
             let mut by_type_c: HashMap<(u32, Affix, bool), Vec<u32>> = HashMap::new();
-            for &i in extra.iter().filter(|i| !natural_defs.contains(i)) {
+            for &i in extra.iter().filter(|i| !natural_defs.contains(i) && !elevated_set.contains(i)) {
                 let m = &db.mods[i as usize];
                 by_type_c.entry((m.mod_type, m.affix, Some(m.domain) == crafted_domain)).or_default().push(i);
             }
@@ -367,7 +404,9 @@ impl Pool {
                 avail_count: avail_of[i].1,
                 crafted: Some(m.domain) == crafted_domain,
                 rollable: rollable_defs.contains(i),
-                ladder: natural_defs.contains(i),
+                ladder: natural_defs.contains(i) || elevated_set.contains(i),
+                influenced: is_influenced(m) || elevated_set.contains(i),
+                upgrade: None,
                 meta: meta::of(db, m),
                 stats,
                 n_stats: m.stats.len() as u8,
@@ -385,6 +424,25 @@ impl Pool {
             }
         }
         let by_def: HashMap<u32, u16> = mods.iter().enumerate().map(|(j, pm)| (pm.def, j as u16)).collect();
+        // Orb of Dominance upgrade targets: elevated version of a T1, else the next tier up
+        // that can roll here (Craft of Exile: next mod of the group in the item's mod pool).
+        for j in 0..mods.len() {
+            if !mods[j].influenced {
+                continue;
+            }
+            let def = mods[j].def;
+            let up = if let Some(e) = elevated_of.get(&def) {
+                by_def.get(e).copied()
+            } else if mods[j].rollable && !elevated_set.contains(&def) {
+                let (ty, affix, tier) = (mods[j].mod_type, mods[j].affix, mods[j].tier);
+                mods.iter()
+                    .position(|m| m.rollable && m.mod_type == ty && m.affix == affix && m.tier + 1 == tier)
+                    .map(|k| k as u16)
+            } else {
+                None
+            };
+            mods[j].upgrade = up;
+        }
         let essences: Vec<(usize, u16)> = essence_list.iter().map(|&(k, d)| (k, by_def[&d])).collect();
         let bench = crafted.iter().map(|d| (by_def[d], bench_cost[d].clone())).collect();
 

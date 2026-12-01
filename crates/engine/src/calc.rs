@@ -93,6 +93,7 @@ pub fn probability(pool: &Pool, start: &Item, cur: Currency, cond: &CCond) -> Re
                 return Ok(exact(hits / idx.len() as f64));
             }
             Step::RerollValues => bail!("calc does not support rerolling values ({cur}) yet; use `sim`"),
+            Step::Dominate => bail!("calc does not support {cur} yet; use `sim`"),
         }
     }
     // No mods added (e.g. scouring): the result is certain.

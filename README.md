@@ -86,7 +86,7 @@ editing it.
 ## Currencies
 
 `transmutation`, `augmentation`, `alteration`, `regal`, `alchemy`, `chaos`, `exalted`,
-`scouring`, `annulment`, `divine`. Short aliases work too: `trans`, `aug`, `alt`, `alch`,
+`scouring`, `annulment`, `divine`, `dominance` (Orb of Dominance). Short aliases work too: `trans`, `aug`, `alt`, `alch`,
 `exalt`, `scour`, `annul`, `div`.
 
 ## Harvest crafts
@@ -419,3 +419,14 @@ everywhere at once. A genuinely new kind of effect needs a new `Step`. The compi
 at the three interpreters that have to handle it: `currency::apply_step`, `ev::Model::step` and
 `calc::probability`. Crafts that need per-strategy data (bench, essences, fossils) are `Action`s
 with slots instead; see `action.rs`.
+
+### Orb of Dominance
+
+`dominance` follows Craft of Exile's simulator. It needs at least 2 influenced mods.
+
+1. It removes a random influenced mod, skipping a side locked by "cannot be changed".
+2. It upgrades a random remaining influenced mod: a T1 becomes its elevated (Maven) version, any
+   other tier moves up one tier that can roll at the item level, and with neither the mod's
+   values are rerolled.
+
+Elevated mods count as T1 in tier conditions. EV and `calc` don't model it yet.

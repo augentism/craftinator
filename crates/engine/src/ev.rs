@@ -642,6 +642,7 @@ impl<'a> Model<'a> {
     /// One orb step on a class: the resulting classes with their probabilities.
     fn step(&self, step: Step, c: Class) -> std::result::Result<Vec<(Class, f64)>, &'static str> {
         Ok(match step {
+            Step::Dominate => return Err("EV doesn't model Orb of Dominance yet"),
             Step::Clear => vec![(self.cleared(c.rarity), 1.0)],
             Step::SetRarity(r) => vec![(Class { rarity: r, ..c }, 1.0)],
             Step::Fill(t) => self.fill(c, currency::mod_count(&self.s.pool, t)),
@@ -722,6 +723,9 @@ pub fn analyze(s: &Strategy) -> Result<EvReport> {
             if let Some(a) = actions.iter().find(|a| !ev_supports(**a)) {
                 if matches!(a, Action::Bench(_) | Action::RemoveCrafted | Action::Essence(_) | Action::Fossil(_)) {
                     bail!("EV doesn't model the crafting bench, essences or fossils yet. Use Run simulation");
+                }
+                if let Action::Orb(c) = a {
+                    bail!("EV doesn't model {c} yet. Use Run simulation");
                 }
                 bail!(
                     "EV doesn't support '{}': its odds depend on which unrelated mods the item has, which EV \
@@ -927,6 +931,9 @@ fn solve(a: &mut [f64], b: &mut [f64], n: usize) -> std::result::Result<Vec<f64>
 /// likely reforges re-weight mods by what the item had, including unrelated mods
 /// EV pools together; the other legacy crafts aren't modelled at all.
 fn ev_supports(a: Action) -> bool {
+    if let Action::Orb(c) = a {
+        return !c.spec().steps.contains(&Step::Dominate);
+    }
     !matches!(
         a,
         Action::Bench(_) | Action::RemoveCrafted | Action::Essence(_) | Action::Fossil(_) |

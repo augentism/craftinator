@@ -307,3 +307,36 @@ fn conditions_can_target_essence_only_mods() {
     let r = s.run(&mut Rng::seed(3));
     assert_eq!(s.describe_end(&r.end), "hit");
 }
+
+#[test]
+fn dominance_removes_one_influenced_mod_and_upgrades_another() {
+    let Some(db) = db() else { return };
+    let json = r#"{"item":{"base":"Archdemon Crown","ilvl":84,"influences":["shaper"],"rarity":"rare","mods":[
+        {"id":"SocketedGemsDealMoreElementalDamageEssence1"},
+        {"id":"IncreasedChillEffectSupportedUber1"},
+        {"id":"SocketedSpellCriticalStrikeChanceUber1_"}]},
+        "start":"a","states":{"a":{"do":["dominance"],"transitions":[{"goto":"a"}]}}}"#;
+    let s = Strategy::from_json(&db, json).unwrap();
+    let mut rng = Rng::seed(11);
+    let (mut kept_hypo, mut kept_crit) = (0, 0);
+    for _ in 0..4000 {
+        let mut it = s.start_item;
+        action::apply(Currency::Dominance.into(), &s.pool, &mut it, &mut rng).unwrap();
+        let now = ids(&s, &db, &it, None);
+        assert!(now.contains(&"SocketedGemsDealMoreElementalDamageEssence1".to_string()), "not influenced: stays");
+        assert_eq!(now.len(), 2, "{now:?}");
+        // The survivor moves up one tier (T3 -> T2).
+        if now.contains(&"IncreasedChillEffectSupportedUber2".to_string()) {
+            kept_hypo += 1;
+        } else {
+            assert!(now.contains(&"SocketedSpellCriticalStrikeChanceUber2".to_string()), "{now:?}");
+            kept_crit += 1;
+        }
+    }
+    assert!((kept_hypo as f64 / 4000.0 - 0.5).abs() < 0.04, "{kept_hypo} / {kept_crit}");
+    // T1 elevates to the Maven version, which counts as T1 for conditions.
+    let top = s.pool.lookup(&db, "SocketedSpellCriticalStrikeChanceUber3").unwrap();
+    let up = s.pool.mods[top as usize].upgrade.expect("T1 has an elevated version");
+    assert_eq!(s.pool.def(&db, up).id, "SocketedSpellCriticalStrikeChanceUberMaven");
+    assert_eq!(s.pool.mods[up as usize].tier, 1);
+}

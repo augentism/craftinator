@@ -541,6 +541,7 @@ fn v2_action(db: &Db, step: usize, a: &Value, advanced: &Value, notes: &mut Vec<
         [2, 19] => "annulment".into(),
         [2, 20] => "scouring".into(),
         [2, 21] => "divine".into(),
+        [2, 41] => "dominance".into(),
         // Essence: ["legacy", 55, "<type>", "<essence metadata id>"].
         [55] => {
             let key = params.get(1).and_then(|p| p.as_str()).ok_or_else(unsupported)?;

@@ -35,6 +35,7 @@ fn ninja_name(c: Currency) -> &'static str {
         Currency::Scouring => "Orb of Scouring",
         Currency::Annulment => "Orb of Annulment",
         Currency::Divine => "Divine Orb",
+        Currency::Dominance => "Orb of Dominance",
     }
 }
 

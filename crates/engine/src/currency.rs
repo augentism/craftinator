@@ -45,6 +45,7 @@ currencies! {
     Scouring => "scouring",
     Annulment => "annulment",
     Divine => "divine",
+    Dominance => "dominance",
 }
 
 impl Currency {
@@ -74,6 +75,7 @@ impl FromStr for Currency {
             "scouring" | "scour" => Currency::Scouring,
             "annulment" | "annul" => Currency::Annulment,
             "divine" | "div" => Currency::Divine,
+            "dominance" | "orb of dominance" => Currency::Dominance,
             _ => return Err(format!("unknown currency '{s}'")),
         })
     }
@@ -113,6 +115,11 @@ pub enum Step {
     RemoveOne,
     /// Reroll the values of every changeable mod.
     RerollValues,
+    /// Orb of Dominance (Craft of Exile `dominance`): remove a random influenced mod that
+    /// isn't on a locked side, then upgrade a random remaining influenced mod: its
+    /// elevated version if it's T1, else one tier up, else reroll its values. Needs at
+    /// least 2 influenced mods.
+    Dominate,
     /// With no mods left, the item becomes normal (scouring).
     NormalIfEmpty,
 }
@@ -142,6 +149,7 @@ impl Currency {
             Currency::Scouring => (&[Magic, Rare], false, &[Clear, NormalIfEmpty]),
             Currency::Annulment => (&[Magic, Rare], false, &[RemoveOne]),
             Currency::Divine => (&[Magic, Rare], false, &[RerollValues]),
+            Currency::Dominance => (&[Magic, Rare], false, &[Dominate]),
         };
         OrbSpec { needs, needs_room, steps }
     }
@@ -186,6 +194,16 @@ pub fn check(c: Currency, pool: &Pool, item: &Item) -> ApplyResult {
     if spec.steps.contains(&Step::RemoveOne) && removable_sure(pool, item) == 0 {
         return Err("no removable mod");
     }
+    if spec.steps.contains(&Step::Dominate) {
+        let infl = influenced_mods(pool, item);
+        if infl.len() < 2 {
+            return Err("needs at least 2 influenced mods");
+        }
+        let locked = item.protected(pool, &mut Rng::seed(0), false);
+        if infl.iter().all(|&i| locked >> i & 1 == 1) {
+            return Err("no influenced mod can be removed");
+        }
+    }
     Ok(())
 }
 
@@ -229,6 +247,41 @@ pub fn apply_step(step: Step, pool: &Pool, item: &mut Item, rng: &mut Rng) -> Ap
                 item.rarity = Rarity::Normal;
             }
         }
+        Step::Dominate => dominate(pool, item, rng)?,
+    }
+    Ok(())
+}
+
+/// Indexes (into `item.mods()`) of the influenced mods.
+fn influenced_mods(pool: &Pool, item: &Item) -> Vec<usize> {
+    (0..item.len()).filter(|&i| pool.mods[item.mods()[i].pm as usize].influenced).collect()
+}
+
+/// Orb of Dominance, as in Craft of Exile's `dominance`.
+fn dominate(pool: &Pool, item: &mut Item, rng: &mut Rng) -> ApplyResult {
+    let infl = influenced_mods(pool, item);
+    if infl.len() < 2 {
+        return Err("needs at least 2 influenced mods");
+    }
+    // Remove one, skipping mods on a side locked by "cannot be changed".
+    let locked = item.protected(pool, rng, false);
+    let removable: Vec<usize> = infl.iter().copied().filter(|&i| locked >> i & 1 == 0).collect();
+    if removable.is_empty() {
+        return Err("no influenced mod can be removed");
+    }
+    item.remove_at(removable[rng.below(removable.len() as u64) as usize], pool);
+    // Upgrade one of the influenced mods left.
+    let left = influenced_mods(pool, item);
+    let k = left[rng.below(left.len() as u64) as usize];
+    let m = item.mods()[k];
+    match pool.mods[m.pm as usize].upgrade {
+        Some(up) => {
+            item.remove_at(k, pool);
+            let mut rolled = roll_mod(pool, up, rng);
+            rolled.fractured = m.fractured;
+            item.push(pool, rolled);
+        }
+        None => reroll_values(pool, &mut item.mods_mut()[k], rng),
     }
     Ok(())
 }
