@@ -58,7 +58,8 @@ files:
   league. Prices are saved to `<data dir>/craftinator/poe-ninja-prices.json` (e.g.
   `~/.local/share/craftinator/`) and loaded at start. They refresh only when you press the
   button. Override the location with `serve --prices-file` or `CRAFTINATOR_PRICES`.
-  - Empty price fields use the poe.ninja value. Typing a value overrides it for that strategy;
+  - Individual prices are in the **Edit prices…** popup; the sidebar keeps the refresh button,
+    league, chaos/div toggle and a summary. Empty price fields use the poe.ninja value. Typing a value overrides it for that strategy;
     saved strategies keep only overrides.
   - The **chaos / div** toggle switches every price and cost between chaos and divine orbs. It
     uses poe.ninja's divine rate, or the "1 div =" field if you set one.

@@ -135,8 +135,9 @@ ul.notes li { margin-bottom: 3px; }
 .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; text-transform: none; letter-spacing: 0; }
 .seg button { border: 0; border-radius: 0; padding: 1px 9px; font-size: 11px; background: transparent; color: var(--muted); }
 .seg button.on { background: var(--accent); color: #1b1407; font-weight: 600; }
-#prices { grid-template-columns: 1fr 100px; }
-#prices input { width: 100px; }
+#prices { grid-template-columns: 1fr 110px 1fr 110px; gap: 6px 10px; margin-top: 8px; }
+.prices-modal { width: min(640px, 94vw); }
+#prices input { width: 110px; }
 #prices input::placeholder { color: #6f7785; }
 #prices input.override { border-color: var(--accent); }
 .browse { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
@@ -200,9 +201,8 @@ textarea.io { width: 100%; height: 50vh; font: 12px ui-monospace, monospace; }
       <div class="row"><button id="btnNinja" title="Fetch current prices from poe.ninja (only when pressed)">↻ poe.ninja</button>
         <select id="ninjaLeague" title="League to price against" style="flex:1;min-width:0"></select></div>
       <div id="ninjaStatus" class="muted small" style="margin-bottom:6px"></div>
-      <div class="row"><label>1 div =</label><input type="number" id="divRate" step="any" min="0" style="width:90px"><span class="muted">chaos</span></div>
-      <div class="grid2" id="prices"></div>
-      <div class="muted small" style="margin-top:4px">Empty fields use market prices (orbs and lifeforce from poe.ninja; harvest crafts priced from their lifeforce cost). Type a value to override it for this strategy.</div>
+      <div class="row"><button id="btnPrices" style="width:100%" title="See and override the price of each currency and craft">Edit prices…</button></div>
+      <div id="priceSummary" class="muted small"></div>
     </section>
     <section>
       <h2>Simulate</h2>
@@ -428,8 +428,18 @@ function priceSource(c) {
   return "";
 }
 
+// The per-item price fields live in a popup (openPrices); the sidebar shows a summary.
 function renderPrices() {
-  const pr = $("#prices"); pr.innerHTML = "";
+  const overrides = priceKeys().filter((c) => S.prices[c] != null).length;
+  $("#priceSummary").textContent = overrides
+    ? `${overrides} custom price${overrides === 1 ? "" : "s"} for this strategy; the rest use market prices`
+    : "Using market prices";
+  for (const b of document.querySelectorAll("#unitSeg button")) b.classList.toggle("on", b.dataset.u === UNIT);
+  renderNinjaStatus();
+  const pr = $("#prices");
+  if (!pr) return; // popup closed
+  pr.innerHTML = "";
+  $("#pricesUnit").textContent = unitName();
   for (const c of priceKeys()) {
     const ninja = NINJA && NINJA.prices[c];
     const own = S.prices[c];
@@ -444,11 +454,18 @@ function renderPrices() {
           if (v) S.prices[c] = fromUnit(v); else delete S.prices[c];
           e.target.classList.toggle("override", !!v);
           changed();
+          const n = priceKeys().filter((k) => S.prices[k] != null).length;
+          $("#priceSummary").textContent = n
+            ? `${n} custom price${n === 1 ? "" : "s"} for this strategy; the rest use market prices`
+            : "Using market prices";
         } }));
   }
-  $("#divRate").value = MANUAL_DIV ?? "";
-  $("#divRate").placeholder = NINJA ? String(sig4(NINJA.divine_chaos)) : "set a rate";
-  for (const b of document.querySelectorAll("#unitSeg button")) b.classList.toggle("on", b.dataset.u === UNIT);
+  const dr = $("#divRate");
+  if (document.activeElement !== dr) dr.value = MANUAL_DIV ?? "";
+  dr.placeholder = NINJA ? String(sig4(NINJA.divine_chaos)) : "set a rate";
+}
+
+function renderNinjaStatus() {
   const st = $("#ninjaStatus");
   if (NINJA) {
     st.textContent = `poe.ninja · ${NINJA.league} · ${timeAgo(NINJA.fetched_at)} · 1 div = ${sig4(NINJA.divine_chaos)}c`;
@@ -471,12 +488,39 @@ for (const b of document.querySelectorAll("#unitSeg button")) {
     if (LAST_RESULT) (LAST_RESULT.kind === "ev" ? showEv : showResults)(LAST_RESULT.r);
   });
 }
-$("#divRate").addEventListener("input", (e) => {
-  MANUAL_DIV = num(e.target.value) || null;
-  try { if (MANUAL_DIV) localStorage.setItem("craftinator.divRate", MANUAL_DIV); else localStorage.removeItem("craftinator.divRate"); } catch { }
-  renderPrices(); $("#divRate").focus();
-  if (LAST_RESULT) (LAST_RESULT.kind === "ev" ? showEv : showResults)(LAST_RESULT.r);
-});
+function openPrices() {
+  const bg = h("div", { class: "modal-bg" });
+  const close = () => { bg.remove(); renderPrices(); };
+  const divRateIn = h("input", { type: "number", id: "divRate", step: "any", min: 0, style: "width:100px",
+    oninput: (e) => {
+      MANUAL_DIV = num(e.target.value) || null;
+      try { if (MANUAL_DIV) localStorage.setItem("craftinator.divRate", MANUAL_DIV); else localStorage.removeItem("craftinator.divRate"); } catch { }
+      renderPrices();
+      if (LAST_RESULT) (LAST_RESULT.kind === "ev" ? showEv : showResults)(LAST_RESULT.r);
+    } });
+  bg.append(h("div", { class: "modal prices-modal" },
+    h("div", { class: "modal-head" }, h("h3", {}, "Prices"),
+      h("span", { class: "muted small" }, "values in ", h("b", { id: "pricesUnit" }, unitName()))),
+    h("div", { class: "modal-body" },
+      h("div", { class: "row" }, h("label", {}, "1 div ="), divRateIn, h("span", { class: "muted" }, "chaos"),
+        h("span", { class: "muted small" }, "(empty = poe.ninja's rate)")),
+      h("div", { class: "grid2", id: "prices" }),
+      h("div", { class: "muted small", style: "margin-top:8px" },
+        "Empty fields use market prices: orbs and lifeforce from poe.ninja, harvest crafts priced from their lifeforce cost. ",
+        "Type a value to override it for this strategy; clear it to go back to the market price. ",
+        "Harvest crafts appear here once the strategy uses them.")),
+    h("div", { class: "modal-foot" },
+      h("button", { onclick: () => {
+        if (!priceKeys().some((c) => S.prices[c] != null) || !confirm("Clear all custom prices for this strategy?")) return;
+        for (const c of priceKeys()) delete S.prices[c];
+        changed(); renderPrices();
+      } }, "Reset to market prices"),
+      h("button", { class: "primary", onclick: close }, "Done"))));
+  bg.addEventListener("mousedown", (e) => { if (e.target === bg) close(); });
+  document.body.append(bg);
+  renderPrices();
+}
+$("#btnPrices").onclick = openPrices;
 $("#btnNinja").onclick = async () => {
   const btn = $("#btnNinja"), st = $("#ninjaStatus");
   btn.disabled = true;
