@@ -1,14 +1,14 @@
 //! Crafting actions: basic currency orbs plus harvest crafts.
 //!
 //! Harvest mechanics follow Craft of Exile's simulator:
-//! * **Reforge [type]**: remove non-fractured mods, roll one mod of the type,
+//! * **Reforge [type]**: remove non-fractured mods, make the item rare, roll one mod of the type,
 //!   then roll the usual mod count. Magic items stay magic, rares stay rare.
 //! * **Reforge+ [type]**: as Reforge, and mods of the type are 10x as likely
 //!   for the remaining rolls.
 //! * **Reforge keeping prefixes/suffixes**: keep one side, reroll the other up
 //!   to the usual mod count.
-//! * **Reforge more/less likely**: keep the mod count (at least 4, or 3 on
-//!   2/2 items); mod types the item had are 10x / 0.1x as likely.
+//! * **Reforge more/less likely**: a normal rare reroll (random mod count) where
+//!   mod types the item had are 10x / 0.1x as likely.
 //! * **Resistance swaps**: a fire/cold/lightning resistance mod becomes the
 //!   same tier of another element.
 //! * **Augment [type]**: add a mod of the type, then remove another random mod
@@ -398,6 +398,8 @@ pub fn apply(a: Action, pool: &Pool, item: &mut Item, rng: &mut Rng) -> ApplyRes
         Harvest::Reforge(t) | Harvest::ReforgePlus(t) => {
             let mut it = *item;
             it.clear_unfractured(pool);
+            // "Reforge a Rare item": the result is always rare (Craft of Exile beta).
+            it.rarity = Rarity::Rare;
             let n = rng.weighted(count_dist(&it)) as usize;
             if !add_random_mod_weighted(pool, &mut it, rng, |i| (pool.mods[i].htags & t.bit() != 0) as u8 as f64) {
                 return Err("no mod of that type can roll on this item");
@@ -435,10 +437,12 @@ pub fn apply(a: Action, pool: &Pool, item: &mut Item, rng: &mut Rng) -> ApplyRes
             let old_types: HashSet<u32> =
                 item.mods().iter().filter(|m| !m.fractured).map(|m| pool.mods[m.pm as usize].mod_type).collect();
             let type_of = |i: usize| pool.mods[i].mod_type;
-            let min = if pool.max_prefix <= 2 { 3 } else { 4 };
-            let n = item.len().max(if item.rarity == Rarity::Rare { min } else { 1 });
+            // A normal rare reroll (random mod count), with old mod types re-weighted
+            // (Craft of Exile beta; the classic simulator kept the old mod count).
             let mut it = *item;
             it.clear_unfractured(pool);
+            it.rarity = Rarity::Rare;
+            let n = rng.weighted(pool.rare_mod_count()) as usize;
             while it.len() < n {
                 let ok = add_random_mod_weighted(pool, &mut it, rng, |i| {
                     if old_types.contains(&type_of(i)) {
@@ -454,22 +458,24 @@ pub fn apply(a: Action, pool: &Pool, item: &mut Item, rng: &mut Rng) -> ApplyRes
             *item = it;
         }
         Harvest::Resist(from, to) => {
-            let idx: Vec<usize> = (0..item.len())
-                .filter(|&k| {
+            // Candidates: non-fractured mods of the source element whose converted
+            // mod wouldn't conflict with the item's other mods (Craft of Exile beta).
+            let cands: Vec<(usize, u16)> = (0..item.len())
+                .filter_map(|k| {
                     let m = item.mods()[k];
-                    !m.fractured && pool.mod_type_name(m.pm) == from.mod_type()
+                    if m.fractured || pool.mod_type_name(m.pm) != from.mod_type() {
+                        return None;
+                    }
+                    let target = resist_target(pool, m.pm, to)?;
+                    let mut others = *item;
+                    others.remove_at(k, pool);
+                    (!pool.mods[target as usize].blocked_by(&others.groups)).then_some((k, target))
                 })
                 .collect();
-            if idx.is_empty() {
-                return Err("no resistance mod of that element to change");
+            if cands.is_empty() {
+                return Err("no resistance mod of that element can be changed");
             }
-            let k = idx[rng.below(idx.len() as u64) as usize];
-            let old = &pool.mods[item.mods()[k].pm as usize];
-            // Same tier number of the target element, or the closest available one.
-            let target = (0..pool.mods.len())
-                .filter(|&i| pool.mod_type_name(i as u16) == to.mod_type() && pool.mods[i].affix == old.affix)
-                .min_by_key(|&i| (pool.mods[i].tier as i32 - old.tier as i32).abs() * 2 + (pool.mods[i].tier < old.tier) as i32);
-            let Some(target) = target else { return Err("the target resistance cannot roll on this item") };
+            let (k, target) = cands[rng.below(cands.len() as u64) as usize];
             let mut mods: Vec<_> = item.mods().to_vec();
             mods[k] = roll_mod(pool, target as u16, rng);
             let mut it = Item::new(item.rarity);
@@ -529,5 +535,22 @@ mod tests {
             assert_eq!(a.name().parse::<Action>().unwrap(), a);
         }
         assert_eq!("alt".parse::<Action>().unwrap(), Action::Orb(Currency::Alteration));
+    }
+}
+
+/// The mod a resistance swap turns `pm` into: the target element's mod of the
+/// same tier (or the closest tier available), on the same affix side.
+pub fn resist_target(pool: &Pool, pm: u16, to: Element) -> Option<u16> {
+    let old = &pool.mods[pm as usize];
+    (0..pool.mods.len())
+        .filter(|&i| pool.mod_type_name(i as u16) == to.mod_type() && pool.mods[i].affix == old.affix)
+        .min_by_key(|&i| (pool.mods[i].tier as i32 - old.tier as i32).abs() * 2 + (pool.mods[i].tier < old.tier) as i32)
+        .map(|i| i as u16)
+}
+
+impl Element {
+    /// RePoE type name of the plain resistance mod for this element.
+    pub fn resist_type(self) -> &'static str {
+        self.mod_type()
     }
 }

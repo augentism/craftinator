@@ -63,6 +63,9 @@ enum Cmd {
         /// Worker threads (default: all cores).
         #[arg(long)]
         threads: Option<usize>,
+        /// Print machine-readable JSON (outcomes, per-run currency, route counts).
+        #[arg(long)]
+        json: bool,
     },
     /// Exact odds that one currency application hits a target.
     Calc {
@@ -144,9 +147,9 @@ fn main() -> Result<()> {
                 .collect::<Result<Vec<_>>>()?;
             cmd_mods(&load_db(&cli.data)?, &base, ilvl, &infs, enchant.as_deref(), filter.as_deref())
         }
-        Cmd::Sim { file, runs, seed, threads } => {
+        Cmd::Sim { file, runs, seed, threads, json } => {
             set_threads(threads)?;
-            cmd_sim(&load_db(&cli.data)?, &file, runs, seed)
+            cmd_sim(&load_db(&cli.data)?, &file, runs, seed, json)
         }
         Cmd::Calc { file, verify, threads } => {
             set_threads(threads)?;
@@ -258,7 +261,7 @@ fn cmd_mods(
     Ok(())
 }
 
-fn cmd_sim(db: &Db, file: &Path, runs: u64, seed: Option<u64>) -> Result<()> {
+fn cmd_sim(db: &Db, file: &Path, runs: u64, seed: Option<u64>, as_json: bool) -> Result<()> {
     let json = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
     let s = Strategy::from_json(db, &json).with_context(|| format!("in {}", file.display()))?;
     for w in &s.warnings {
@@ -268,6 +271,28 @@ fn cmd_sim(db: &Db, file: &Path, runs: u64, seed: Option<u64>) -> Result<()> {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64)
     });
     let r = craft_sim::simulate(&s, runs, seed);
+    if as_json {
+        let mut edges = serde_json::Map::new();
+        let mut k = 0usize;
+        for (state, targets) in s.edge_layout() {
+            let counts = &r.edges[k..k + targets.len()];
+            k += targets.len();
+            edges.insert(state, serde_json::json!({ "targets": targets, "counts": counts }));
+        }
+        let ends: Vec<serde_json::Value> = r
+            .ends
+            .iter()
+            .map(|(end, e)| {
+                let used: serde_json::Map<String, serde_json::Value> = Action::all()
+                    .filter(|a| e.used[a.index()] > 0)
+                    .map(|a| (a.name(), serde_json::json!(e.used[a.index()])))
+                    .collect();
+                serde_json::json!({ "label": s.describe_end(end), "count": e.count, "used": used })
+            })
+            .collect();
+        println!("{}", serde_json::json!({ "runs": r.runs, "seed": r.seed, "ends": ends, "edges": edges }));
+        return Ok(());
+    }
     let secs = r.elapsed.as_secs_f64();
     println!(
         "{} runs in {:.2?} on {} threads ({:.0} runs/s), seed {}",
