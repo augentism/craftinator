@@ -118,6 +118,7 @@ section h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; co
 .cl-line { display: flex; gap: 6px; align-items: center; min-width: 0; }
 .cl-line .ac { flex: 1; min-width: 0; }
 .cl-select { width: 360px; max-width: 100%; }
+.tier-op { width: 210px; flex-shrink: 0; }
 .cl-label { color: var(--muted); font-size: 12px; width: 340px; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cl-line input[type=number] { width: 84px; }
 .chosen { flex: 1; min-width: 0; }
@@ -482,13 +483,8 @@ function searchMods(q) {
   if (!POOL_IDX) return [];
   const toks = q.toLowerCase().split(/\s+/).filter(Boolean);
   const ok = (hay) => toks.every((t) => hay.includes(t));
-  const out = POOL_IDX.types.filter((t) => ok(t.hay)).slice(0, 60);
-  if (toks.length) {
-    const mods = POOL.mods.filter((m) => ok(m.hay)).sort((a, b) => a.tier - b.tier).slice(0, 40)
-      .map((m) => ({ kind: "mod", mod: m }));
-    out.push(...mods);
-  }
-  return out;
+  // Only mod types: a specific tier is chosen afterwards with the tier selector.
+  return POOL_IDX.types.filter((t) => ok(t.hay)).slice(0, 80);
 }
 function renderModOption(o) {
   if (o.kind === "type") {
@@ -517,7 +513,11 @@ function matcherTxt(m) {
   else if (m.group) s = "group " + m.group;
   else s = "any mod";
   if (m.affix && !m.id && !m.type) s = m.affix + " " + s;
-  if (m.tier) s += m.tier.max != null && m.tier.min == null ? ` T≤${m.tier.max}` : ` tier ${rangeTxt(m.tier)}`;
+  if (m.tier) {
+    const { min, max } = m.tier;
+    s += min != null && max != null ? (min === max ? ` T=${min}` : ` T${min}–T${max}`)
+      : max != null ? ` T≤${max}` : min != null ? ` T≥${min}` : "";
+  }
   for (const [k, r] of Object.entries(m.values || {})) s += ` [${k} ${rangeTxt(r)}]`;
   if (m.fractured != null) s += m.fractured ? " (fractured)" : " (not fractured)";
   return s;
@@ -1070,18 +1070,36 @@ function matcherLines(m, rerender) {
   lines.push(cline(desc, h("button", { class: "ghost", title: "Choose a different affix", onclick: () => {
     for (const key of Object.keys(m)) delete m[key]; rerender(); } }, "change")));
   if (!m.id) {
+    // Tier filter: [operator] [tier]. T1 is the best tier, so "≤ T2" means T1 or T2.
     const n = t ? t.tierCount : 10;
-    lines.push(cline(h("select", { class: "cl-select", title: "Tier (T1 = best)", onchange: (e) => {
-        const v = num(e.target.value); if (v) m.tier = { max: v }; else delete m.tier; rerender();
-      } },
+    const r = m.tier || {};
+    const op = r.min != null && r.max != null ? (r.min === r.max ? "eq" : "between")
+      : r.min != null ? "ge" : r.max != null ? "le" : "any";
+    const val = op === "ge" ? r.min : op === "any" ? null : r.max;
+    const setTier = (o, v) => {
+      if (!v) delete m.tier;
+      else m.tier = o === "ge" ? { min: v } : o === "eq" ? { min: v, max: v } : { max: v };
+      rerender();
+    };
+    const tierSel = h("select", { class: "cl-select", title: "Tier (T1 = best)",
+        onchange: (e) => setTier(op === "any" || op === "between" ? "le" : op, num(e.target.value)) },
       h("option", { value: "" }, "any tier"),
       Array.from({ length: n }, (_, i) => i + 1).map((i) => {
         const tm = t && t.mods.find((x) => x.tier === i);
-        const avail = t ? t.mods.filter((x) => x.tier <= i).length : 0;
-        const label = i === 1 ? "T1 only" : `T1–T${i}`;
-        return h("option", { value: i, selected: m.tier && m.tier.max === i && m.tier.min == null || null },
-          label + (t && !avail ? " (none at this ilvl)" : tm ? " — " + tm.clean.replace(/\n.*/s, "") : ""));
-      }))));
+        const desc = tm ? " — " + tm.clean.replace(/\n.*/s, "") : t ? " (above this item level)" : "";
+        return h("option", { value: i, selected: i === val || null }, `T${i}${desc}`);
+      }));
+    const line = cline();
+    if (op !== "any") {
+      line.append(h("select", { class: "tier-op", title: "Compare the mod's tier to the chosen tier (T1 = best)",
+          onchange: (e) => setTier(e.target.value, val) },
+        op === "between" ? h("option", { value: "between", selected: true, disabled: true }, `T${r.min}–T${r.max}`) : null,
+        h("option", { value: "le", selected: op === "le" || null }, "≤  (this tier or better)"),
+        h("option", { value: "eq", selected: op === "eq" || null }, "=  (exactly this tier)"),
+        h("option", { value: "ge", selected: op === "ge" || null }, "≥  (this tier or worse)")));
+    }
+    line.append(tierSel);
+    lines.push(line);
   }
   const stats = t ? t.stats : mod ? mod.stats : [];
   if (stats.length) {
