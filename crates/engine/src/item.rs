@@ -180,7 +180,7 @@ impl Item {
     pub fn max_prefix(&self, pool: &Pool) -> u8 {
         match self.rarity {
             Rarity::Normal => 0,
-            Rarity::Magic => 1,
+            Rarity::Magic => pool.magic_max_prefix,
             Rarity::Rare => pool.max_prefix,
         }
     }
@@ -189,7 +189,7 @@ impl Item {
     pub fn max_suffix(&self, pool: &Pool) -> u8 {
         match self.rarity {
             Rarity::Normal => 0,
-            Rarity::Magic => 1,
+            Rarity::Magic => pool.magic_max_suffix,
             Rarity::Rare => pool.max_suffix,
         }
     }

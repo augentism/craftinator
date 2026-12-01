@@ -385,6 +385,13 @@ check it against Monte Carlo.
 
 ## Mod counts
 
+Affix limits are 3 prefixes / 3 suffixes (jewels 2/2), changed by the base's implicit: a Simplex Amulet
+("-2 Prefix Modifiers allowed, -1 Suffix Modifier allowed") is 1/2 when rare and 0/0 when magic, and
+other Heist bases (Cogwork Rings etc.) likewise. Magic limits are 1/1 changed the same way, within
+0–2, which reproduces Craft of Exile's per-base tables. "Increased Explicit Modifier magnitudes" scales
+every explicit mod's values (the mod text keeps RePoE's ranges). The mod count table below is picked by
+the resulting total.
+
 Mod counts copy Craft of Exile's simulator (`affixNumberGeneration`). They live in
 `crates/engine/src/rules.rs` and can be overridden in any file via `"rules"`:
 

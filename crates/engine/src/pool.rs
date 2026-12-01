@@ -115,6 +115,9 @@ pub struct Pool {
     pub rules: Rules,
     pub max_prefix: u8,
     pub max_suffix: u8,
+    /// Affix limits for magic items (1/1 unless the base's implicit changes them).
+    pub magic_max_prefix: u8,
+    pub magic_max_suffix: u8,
     pub is_jewel: bool,
     /// Rare mod count distribution for this item (from `rules`).
     rare_dist: Vec<(u8, u32)>,
@@ -156,6 +159,7 @@ impl Pool {
     ) -> Result<Pool> {
         let base_idx = db.find_base(base_name)?;
         let base = &db.bases[base_idx];
+        let implicit = BaseImplicit::of(base);
 
         let mut tags: HashSet<u32> = base.tags.iter().copied().collect();
         for &inf in influences {
@@ -376,7 +380,7 @@ impl Pool {
             }
             let mut stats = [StatRoll::default(); MAX_STATS];
             for (k, s) in m.stats.iter().enumerate() {
-                stats[k] = StatRoll { stat: s.stat, min: s.min, max: s.max };
+                stats[k] = StatRoll { stat: s.stat, min: implicit.scale(s.min), max: implicit.scale(s.max) };
             }
             let mut adds = 0u16;
             for t in &m.adds_tags {
@@ -451,10 +455,14 @@ impl Pool {
             mods.iter().map(|pm| (pm.mod_type, db.types.name(pm.mod_type).to_string())).collect();
         // Cluster jewels ("affliction" domain) follow jewel affix limits.
         let is_jewel = domain == "jewel" || domain == "abyss_jewel" || domain == "affliction_jewel";
+        // Affix limits: 3/3 (jewels 2/2), changed by the base's implicit (e.g. Simplex Amulet: -2
+        // prefixes, -1 suffix). Magic items get 1/1 changed the same way, kept within 0..=2; this
+        // reproduces Craft of Exile's per-base tables (`customMaximumAffixesPerTypes*`).
         let cap = if is_jewel { 2 } else { 3 };
-        let rare_dist =
-            rules.rare_mod_count_for(rules.max_prefixes.unwrap_or(cap), rules.max_suffixes.unwrap_or(cap), is_jewel);
-        rules.validate(rules.max_prefixes.unwrap_or(cap), rules.max_suffixes.unwrap_or(cap), &rare_dist)?;
+        let side = |delta: i32, user: Option<u8>| user.unwrap_or((cap + delta).clamp(0, 6) as u8);
+        let (max_p, max_s) = (side(implicit.prefixes, rules.max_prefixes), side(implicit.suffixes, rules.max_suffixes));
+        let rare_dist = rules.rare_mod_count_for(max_p, max_s, is_jewel);
+        rules.validate(max_p, max_s, &rare_dist)?;
         Ok(Pool {
             base: base_idx,
             ilvl,
@@ -464,8 +472,10 @@ impl Pool {
             weights,
             group_ids,
             by_def,
-            max_prefix: rules.max_prefixes.unwrap_or(cap),
-            max_suffix: rules.max_suffixes.unwrap_or(cap),
+            max_prefix: max_p,
+            magic_max_prefix: (1 + implicit.prefixes).clamp(0, 2) as u8,
+            max_suffix: max_s,
+            magic_max_suffix: (1 + implicit.suffixes).clamp(0, 2) as u8,
             is_jewel,
             rare_dist,
             enchant: enchant_id,
@@ -554,6 +564,41 @@ pub mod meta {
             1
         } else {
             0
+        }
+    }
+}
+
+/// What a base's implicit mods change about crafting (e.g. Simplex Amulet: "-2 Prefix
+/// Modifiers allowed, -1 Suffix Modifier allowed, 100% increased Explicit Modifier
+/// magnitudes").
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BaseImplicit {
+    pub prefixes: i32,
+    pub suffixes: i32,
+    /// Percent increase of explicit mod values.
+    pub magnitude: i32,
+}
+
+impl BaseImplicit {
+    pub fn of(base: &craft_data::BaseDef) -> BaseImplicit {
+        let mut b = BaseImplicit::default();
+        for (stat, v) in &base.implicit_stats {
+            match stat.as_str() {
+                "local_maximum_prefixes_allowed_+" => b.prefixes += v,
+                "local_maximum_suffixes_allowed_+" => b.suffixes += v,
+                "local_explicit_mod_effect_+%" => b.magnitude += v,
+                _ => {}
+            }
+        }
+        b
+    }
+
+    /// An explicit mod value after the magnitude increase (rounded toward zero).
+    pub fn scale(self, v: i32) -> i32 {
+        if self.magnitude == 0 {
+            v
+        } else {
+            (v as i64 * (100 + self.magnitude) as i64 / 100) as i32
         }
     }
 }

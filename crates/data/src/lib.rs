@@ -161,6 +161,9 @@ pub struct BaseDef {
     pub tags: Vec<u32>,
     pub drop_level: u32,
     pub released: bool,
+    /// Stats of the base's implicit mods (RePoE `implicits`), e.g. a Simplex Amulet's
+    /// `local_maximum_prefixes_allowed_+` = -2. Implicit mods aren't in `Db::mods`.
+    pub implicit_stats: Vec<(String, i32)>,
 }
 
 #[derive(Debug, Default)]
@@ -247,6 +250,8 @@ struct RawBase {
     tags: Vec<String>,
     #[serde(default)]
     drop_level: u32,
+    #[serde(default)]
+    implicits: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -347,6 +352,12 @@ impl Db {
                 tags: r.tags.iter().map(|t| db.tags.intern(t)).collect(),
                 drop_level: r.drop_level,
                 released: r.release_state == "released",
+                implicit_stats: r
+                    .implicits
+                    .iter()
+                    .filter_map(|m| raw_mods.get(m))
+                    .flat_map(|m| m.stats.iter().map(|s| (s.id.clone(), s.min as i32)))
+                    .collect(),
             });
         }
 

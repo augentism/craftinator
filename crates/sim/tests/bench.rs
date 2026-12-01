@@ -340,3 +340,22 @@ fn dominance_removes_one_influenced_mod_and_upgrades_another() {
     assert_eq!(s.pool.def(&db, up).id, "SocketedSpellCriticalStrikeChanceUberMaven");
     assert_eq!(s.pool.mods[up as usize].tier, 1);
 }
+
+#[test]
+fn base_implicits_change_affix_limits_and_magnitudes() {
+    let Some(db) = db() else { return };
+    let pool = |base: &str| {
+        craft_engine::pool::Pool::build(&db, base, 86, &[], None, craft_engine::rules::Rules::default()).unwrap()
+    };
+    // Simplex Amulet: -2 prefixes, -1 suffix, 100% increased explicit magnitudes
+    // (Craft of Exile: rare 1/2, magic 0/0).
+    let p = pool("Simplex Amulet");
+    assert_eq!((p.max_prefix, p.max_suffix, p.magic_max_prefix, p.magic_max_suffix), (1, 2, 0, 0));
+    assert_eq!(p.rare_mod_count(), &[(3, 1)], "3 affixes max: always 3 mods");
+    let life = p.lookup(&db, "IncreasedLife7").unwrap();
+    let s = p.mods[life as usize].stats()[0];
+    assert_eq!((s.min, s.max), (200, 228), "+(100-114) life doubled");
+    // A normal amulet is unchanged.
+    let a = pool("Onyx Amulet");
+    assert_eq!((a.max_prefix, a.max_suffix, a.magic_max_prefix, a.magic_max_suffix), (3, 3, 1, 1));
+}

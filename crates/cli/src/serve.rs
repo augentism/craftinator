@@ -334,8 +334,8 @@ fn pool_info(db: &Db, body: &str) -> Result<Value> {
         "ilvl": pool.ilvl,
         // Flasks can only be magic (1 prefix / 1 suffix).
         "magic_only": magic_only,
-        "max_prefix": if magic_only { 1 } else { pool.max_prefix },
-        "max_suffix": if magic_only { 1 } else { pool.max_suffix },
+        "max_prefix": if magic_only { pool.magic_max_prefix } else { pool.max_prefix },
+        "max_suffix": if magic_only { pool.magic_max_suffix } else { pool.max_suffix },
         "influences_allowed": infl,
         "enchants": enchants,
         "enchant": pool.enchant,

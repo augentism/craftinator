@@ -338,7 +338,7 @@ impl<'a> Model<'a> {
     fn caps(&self, r: Rarity) -> (u32, u32) {
         match r {
             Rarity::Normal => (0, 0),
-            Rarity::Magic => (1, 1),
+            Rarity::Magic => (self.s.pool.magic_max_prefix as u32, self.s.pool.magic_max_suffix as u32),
             Rarity::Rare => (self.s.pool.max_prefix as u32, self.s.pool.max_suffix as u32),
         }
     }
