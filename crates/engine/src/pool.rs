@@ -115,6 +115,9 @@ pub struct Pool {
     pub rules: Rules,
     pub max_prefix: u8,
     pub max_suffix: u8,
+    /// `mods[..n_rollable]` are the mods currency can roll (weight > 0 for some tags);
+    /// bench, essence-only and elevated mods follow with zero weight.
+    pub n_rollable: usize,
     /// Affix limits for magic items (1/1 unless the base's implicit changes them).
     pub magic_max_prefix: u8,
     pub magic_max_suffix: u8,
@@ -351,6 +354,9 @@ impl Pool {
             (ma.affix, db.types.name(ma.mod_type), tier_of[a].0)
                 .cmp(&(mb.affix, db.types.name(mb.mod_type), tier_of[b].0))
         });
+        // Mods currency can roll come first; the zero-weight extras (bench, essence-only,
+        // elevated) follow, so mod rolls only scan `mods[..n_rollable]`.
+        let n_rollable = kept.len();
         for &i in &extra {
             kept.push((i, vec![0; n_masks]));
             avail_of.insert(i, tier_of[&i]);
@@ -473,6 +479,7 @@ impl Pool {
             group_ids,
             by_def,
             max_prefix: max_p,
+            n_rollable,
             magic_max_prefix: (1 + implicit.prefixes).clamp(0, 2) as u8,
             max_suffix: max_s,
             magic_max_suffix: (1 + implicit.suffixes).clamp(0, 2) as u8,

@@ -329,13 +329,13 @@ pub fn add_random_mod(pool: &Pool, item: &mut Item, rng: &mut Rng) -> bool {
             w as u64
         }
     };
-    let total: u64 = (0..pool.mods.len()).map(eligible).sum();
+    let total: u64 = (0..pool.n_rollable).map(eligible).sum();
     if total == 0 {
         return false;
     }
     let mut r = rng.below(total);
     let mut pick = 0;
-    for i in 0..pool.mods.len() {
+    for i in 0..pool.n_rollable {
         let w = eligible(i);
         if r < w {
             pick = i;
@@ -374,13 +374,13 @@ pub fn add_random_mod_weighted(pool: &Pool, item: &mut Item, rng: &mut Rng, mult
             w as f64 * mult(i)
         }
     };
-    let total: f64 = (0..pool.mods.len()).map(eligible).sum();
+    let total: f64 = (0..pool.n_rollable).map(eligible).sum();
     if total <= 0.0 {
         return false;
     }
     let mut r = rng.unit() * total;
     let mut pick = None;
-    for i in 0..pool.mods.len() {
+    for i in 0..pool.n_rollable {
         let w = eligible(i);
         if w <= 0.0 {
             continue;

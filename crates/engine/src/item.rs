@@ -120,6 +120,16 @@ impl Item {
     /// random mods of a side under "N prefixes/suffixes cannot be changed" (picked among
     /// all that side's mods, fractured ones included).
     pub fn protected(&self, pool: &Pool, rng: &mut Rng, partial: bool) -> u16 {
+        // Hot path (every reroll): no "cannot be changed" craft, nothing protected.
+        const LOCKS: u16 = meta::LOCK_PREFIXES
+            | meta::LOCK_SUFFIXES
+            | meta::KEEP_ONE_PREFIX
+            | meta::KEEP_TWO_PREFIXES
+            | meta::KEEP_ONE_SUFFIX
+            | meta::KEEP_TWO_SUFFIXES;
+        if self.flags & LOCKS == 0 {
+            return 0;
+        }
         let mut bits = 0u16;
         for (prefix, lock) in [(true, meta::LOCK_PREFIXES), (false, meta::LOCK_SUFFIXES)] {
             let side: Vec<usize> = (0..self.len as usize)

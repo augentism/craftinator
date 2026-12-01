@@ -214,9 +214,17 @@ pub fn simulate_with(s: &Strategy, runs: u64, seed: u64, ctl: &Control, auto_sto
         .fold(Acc::default, |mut acc, c| {
             let mut rng = chunk_rng(seed, c);
             let n = CHUNK.min(runs - c * CHUNK);
+            // Progress goes to the shared counter in batches: 32 threads bumping one atomic
+            // after every short run costs real time.
+            let mut unreported = 0u64;
             for _ in 0..n {
+                // Only written when stopping, so reading it every run is cheap.
                 if ctl.cancel.load(Ordering::Relaxed) {
                     break;
+                }
+                if unreported >= 64 {
+                    ctl.done.fetch_add(unreported, Ordering::Relaxed);
+                    unreported = 0;
                 }
                 if acc.edges.is_empty() {
                     acc.edges = vec![0; s.n_edges()];
@@ -225,8 +233,10 @@ pub fn simulate_with(s: &Strategy, runs: u64, seed: u64, ctl: &Control, auto_sto
                 let cost = s.cost(&r);
                 let limited = r.end == RunEnd::StepLimit;
                 acc.ends.entry(r.end).or_insert_with(|| EndStats::new(s.pool.mods.len())).add(&r, cost, keep);
-                let done = ctl.done.fetch_add(1, Ordering::Relaxed) + 1;
+                unreported += 1;
                 if limited {
+                    let done = ctl.done.fetch_add(unreported, Ordering::Relaxed) + unreported;
+                    unreported = 0;
                     let lim = ctl.step_limited.fetch_add(1, Ordering::Relaxed) + 1;
                     if auto_stop && done >= STEP_LIMIT_CHECK_AFTER && lim * 2 > done {
                         ctl.stop(format!(
@@ -237,6 +247,7 @@ pub fn simulate_with(s: &Strategy, runs: u64, seed: u64, ctl: &Control, auto_sto
                     }
                 }
             }
+            ctl.done.fetch_add(unreported, Ordering::Relaxed);
             acc
         })
         .reduce(Acc::default, Acc::merge);
