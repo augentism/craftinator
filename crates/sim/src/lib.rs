@@ -13,6 +13,8 @@ use craft_engine::rng::Rng;
 use craft_engine::strategy::{RunEnd, RunResult, Strategy};
 use rayon::prelude::*;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const CHUNK: u64 = 1024;
@@ -157,6 +159,8 @@ pub struct SimReport {
     pub total_cost: f64,
     /// Times each transition fired, indexed as in `Strategy::edge_layout`.
     pub edges: Vec<u64>,
+    /// Set when the simulation stopped before `runs` were done (cancelled or auto-stopped).
+    pub stopped: Option<String>,
 }
 
 impl SimReport {
@@ -168,7 +172,40 @@ impl SimReport {
     }
 }
 
+/// Shared with a running simulation: cancel it, and watch its progress.
+#[derive(Default)]
+pub struct Control {
+    /// Set to stop early; the report then covers the runs finished so far.
+    pub cancel: AtomicBool,
+    /// Runs finished so far.
+    pub done: AtomicU64,
+    /// Of those, runs that hit the strategy's `max_steps`.
+    pub step_limited: AtomicU64,
+    /// Why the simulation stopped early (set by `simulate_with`).
+    pub stopped: Mutex<Option<String>>,
+}
+
+/// Stop on our own once this many runs are in and most of them hit the step limit:
+/// the rest would almost all run to `max_steps` too.
+const STEP_LIMIT_CHECK_AFTER: u64 = 200;
+
+impl Control {
+    fn stop(&self, why: String) {
+        let mut s = self.stopped.lock().unwrap_or_else(|e| e.into_inner());
+        if s.is_none() {
+            *s = Some(why);
+        }
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
 pub fn simulate(s: &Strategy, runs: u64, seed: u64) -> SimReport {
+    simulate_with(s, runs, seed, &Control::default(), false)
+}
+
+/// `simulate`, cancellable through `ctl`. With `auto_stop`, it also stops by itself when
+/// most runs end at the step limit. The report covers the runs actually finished.
+pub fn simulate_with(s: &Strategy, runs: u64, seed: u64, ctl: &Control, auto_stop: bool) -> SimReport {
     let t0 = Instant::now();
     let keep = runs <= MAX_STORED_COSTS;
     let n_chunks = runs.div_ceil(CHUNK);
@@ -178,12 +215,27 @@ pub fn simulate(s: &Strategy, runs: u64, seed: u64) -> SimReport {
             let mut rng = chunk_rng(seed, c);
             let n = CHUNK.min(runs - c * CHUNK);
             for _ in 0..n {
+                if ctl.cancel.load(Ordering::Relaxed) {
+                    break;
+                }
                 if acc.edges.is_empty() {
                     acc.edges = vec![0; s.n_edges()];
                 }
                 let r = s.run_counted(&mut rng, Some(&mut acc.edges));
                 let cost = s.cost(&r);
+                let limited = r.end == RunEnd::StepLimit;
                 acc.ends.entry(r.end).or_insert_with(|| EndStats::new(s.pool.mods.len())).add(&r, cost, keep);
+                let done = ctl.done.fetch_add(1, Ordering::Relaxed) + 1;
+                if limited {
+                    let lim = ctl.step_limited.fetch_add(1, Ordering::Relaxed) + 1;
+                    if auto_stop && done >= STEP_LIMIT_CHECK_AFTER && lim * 2 > done {
+                        ctl.stop(format!(
+                            "stopped early: {lim} of the first {done} runs hit the step limit ({} steps) without \
+                             reaching an outcome. Check the routes, or raise max steps if the target is just rare",
+                            s.max_steps()
+                        ));
+                    }
+                }
             }
             acc
         })
@@ -194,7 +246,12 @@ pub fn simulate(s: &Strategy, runs: u64, seed: u64) -> SimReport {
     let total_cost = acc.ends.values().map(|e| e.cost_sum).sum();
     let mut edges = acc.edges;
     edges.resize(s.n_edges(), 0);
-    SimReport { runs, seed, elapsed: t0.elapsed(), ends: acc.ends, total_cost, edges }
+    let done: u64 = acc.ends.values().map(|e| e.count).sum();
+    if done < runs && ctl.stopped.lock().map(|s| s.is_none()).unwrap_or(false) {
+        ctl.stop(format!("stopped after {done} of {runs} runs"));
+    }
+    let stopped = ctl.stopped.lock().ok().and_then(|s| s.clone());
+    SimReport { runs: done, seed, elapsed: t0.elapsed(), ends: acc.ends, total_cost, edges, stopped }
 }
 
 /// Monte Carlo estimate of P(cond) after applying `cur` once to `item`.

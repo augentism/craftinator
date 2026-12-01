@@ -90,6 +90,7 @@ section h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; co
 .act.harvest { background: #1f3326; border-color: #3d6b48; color: #a8dcb2; }
 .act.bench { background: #2a2540; border-color: #5a4d8a; color: #c9bdf2; }
 .do-search input { width: 96px; padding: 2px 6px; }
+button.danger { background: #8a2f2f; border-color: #b04545; color: #fff; }
 .act.essence { background: #3a2330; border-color: #7a4560; color: #f0bcd4; }
 .act.fossil { background: #33301f; border-color: #6e6640; color: #e6dcaa; }
 .fossil-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; margin-top: 6px; }
@@ -1532,17 +1533,34 @@ function matcherLines(m, rerender) {
 }
 
 // ------------------------------------------------------------------ run
+let SIM_RUNNING = false;
 $("#btnRun").onclick = async () => {
   const btn = $("#btnRun"), rb = $("#resultBody");
-  btn.disabled = true;
-  rb.innerHTML = ""; rb.append(h("span", { class: "spinner" }), " simulating…");
+  // While a simulation runs, the button stops it (the results so far are shown).
+  if (SIM_RUNNING) {
+    btn.disabled = true; btn.textContent = "Stopping…";
+    try { await api("/api/sim/stop", {}); } catch { }
+    return;
+  }
   if (!S.start || !S.states[S.start] || S.states[S.start].outcome != null) {
     rb.innerHTML = ""; rb.append(h("div", { class: "err" }, "No start state: add a state (not an outcome) and pick it under Start."));
-    btn.disabled = false; return;
+    return;
   }
   const strategy = clean(toStrategy({ effective: true }));
   const seedTxt = $("#seed").value.trim();
   const sig = structureSig();
+  const progress = h("span", {}, " starting…");
+  rb.innerHTML = ""; rb.append(h("span", { class: "spinner" }), progress);
+  SIM_RUNNING = true;
+  btn.textContent = "Stop"; btn.classList.remove("primary"); btn.classList.add("danger");
+  const poll = setInterval(async () => {
+    try {
+      const p = await api("/api/sim/progress");
+      if (!p.running) return;
+      const lim = p.step_limited ? ` · ${fmt(p.step_limited, 0)} hit the step limit` : "";
+      progress.textContent = ` ${fmt(p.done, 0)} / ${fmt(p.runs, 0)} runs${lim}`;
+    } catch { }
+  }, 500);
   try {
     const r = await api("/api/sim", { strategy, runs: S.ui.runs || 100000, seed: seedTxt ? +seedTxt : undefined });
     EDGE_STATS = { sig, runs: r.runs, edges: r.edges || {} };
@@ -1550,7 +1568,11 @@ $("#btnRun").onclick = async () => {
     showResults(r);
   } catch (e) {
     rb.innerHTML = ""; rb.append(h("div", { class: "err" }, e.message));
-  } finally { btn.disabled = false; }
+  } finally {
+    clearInterval(poll);
+    SIM_RUNNING = false;
+    btn.disabled = false; btn.textContent = "Run simulation"; btn.classList.remove("danger"); btn.classList.add("primary");
+  }
 };
 // Drop empty values maps etc. before sending.
 function clean(x) {
@@ -1572,6 +1594,7 @@ function showResults(r) {
   const rb = $("#resultBody"); rb.innerHTML = "";
   rb.append(h("div", { class: "muted small" },
     `${fmt(r.runs, 0)} runs in ${fmt(r.elapsed_ms, 0)} ms on ${r.threads} threads (${fmt(r.runs_per_sec, 0)} runs/s) · seed ${r.seed}`));
+  if (r.stopped) rb.append(h("div", { class: "warn" }, `⚠ ${r.stopped}. These results cover ${fmt(r.runs, 0)} of ${fmt(r.requested_runs, 0)} runs.`));
   for (const w of r.warnings) rb.append(h("div", { class: "warn small" }, "⚠ " + w));
   const unit = r.has_prices ? `cost (${unitName()})` : "currency items";
   const money = (x) => (r.has_prices ? costFmt(x) : fmt(x));

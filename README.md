@@ -59,6 +59,11 @@ files:
   you type must appear in order, and word starts rank higher: `mlife` finds "+# to maximum
   Life", `scr greed` finds Screaming Essence of Greed, `twostn` finds Two-Stone Ring.
 - Import and Export use the same JSON format as `craftinator sim`.
+- While a simulation runs, the results panel shows progress and **Run simulation** becomes
+  **Stop**, which ends it and shows the results so far. `max_steps` limits each run, not the whole
+  simulation, so a target that is never or very rarely reached would otherwise make every run go
+  to the step limit. The UI therefore stops by itself once at least 200 runs are in and more than
+  half of them hit the step limit, and says why.
 - **Prices:** press **↻ poe.ninja** to fetch current currency prices, in chaos, from poe.ninja's
   currency exchange. Pick the league in the dropdown; the default is the current softcore
   league. Prices are saved to `<data dir>/craftinator/poe-ninja-prices.json` (e.g.

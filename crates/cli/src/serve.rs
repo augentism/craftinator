@@ -63,6 +63,10 @@ pub fn serve(
         Value::Null => eprintln!("prices: none cached yet (use the poe.ninja button)"),
         p => eprintln!("prices: poe.ninja {} from {}", p["league"].as_str().unwrap_or("?"), prices.path().display()),
     }
+    // The simulation in progress (one at a time), for /api/sim/progress and /api/sim/stop.
+    let running: std::sync::Mutex<Option<(std::sync::Arc<craft_sim::Control>, u64)>> = std::sync::Mutex::new(None);
+    // Simulations run on their own thread so progress and stop requests still get answers.
+    std::thread::scope(|scope| {
     for mut req in server.incoming_requests() {
         let url = req.url().to_string();
         let (path, query) = url.split_once('?').unwrap_or((url.as_str(), ""));
@@ -88,7 +92,55 @@ pub fn serve(
             }
             (Method::Get, "/api/bases") => Ok(bases(db, &query_param(query, "q").unwrap_or_default(), query_param(query, "all").is_some())),
             (Method::Post, "/api/pool") => guarded(|| pool_info(db, &body)),
-            (Method::Post, "/api/sim") => guarded(|| sim(db, &body)),
+            (Method::Post, "/api/sim") => {
+                // A new simulation replaces any still running.
+                let ctl = std::sync::Arc::new(craft_sim::Control::default());
+                {
+                    let mut cur = running.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some((old, _)) = cur.take() {
+                        old.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    let runs = serde_json::from_str::<Value>(&body).ok().and_then(|v| v["runs"].as_u64()).unwrap_or(0);
+                    *cur = Some((ctl.clone(), runs));
+                }
+                let running = &running;
+                scope.spawn(move || {
+                    let res = guarded(|| sim(db, &body, &ctl));
+                    let mut cur = running.lock().unwrap_or_else(|e| e.into_inner());
+                    if cur.as_ref().is_some_and(|(c, _)| std::sync::Arc::ptr_eq(c, &ctl)) {
+                        *cur = None;
+                    }
+                    drop(cur);
+                    let (code, v) = match res {
+                        Ok(v) => (200, v),
+                        Err(e) => (400, json!({ "error": format!("{e:#}") })),
+                    };
+                    let _ = req.respond(
+                        Response::from_string(v.to_string()).with_status_code(code).with_header(header("application/json")),
+                    );
+                });
+                continue;
+            }
+            (Method::Get, "/api/sim/progress") => {
+                let cur = running.lock().unwrap_or_else(|e| e.into_inner());
+                Ok(match cur.as_ref() {
+                    Some((c, runs)) => json!({
+                        "running": true,
+                        "runs": runs,
+                        "done": c.done.load(std::sync::atomic::Ordering::Relaxed),
+                        "step_limited": c.step_limited.load(std::sync::atomic::Ordering::Relaxed),
+                    }),
+                    None => json!({ "running": false }),
+                })
+            }
+            (Method::Post, "/api/sim/stop") => {
+                let cur = running.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some((c, _)) = cur.as_ref() {
+                    *c.stopped.lock().unwrap_or_else(|e| e.into_inner()) = Some("stopped by you".into());
+                    c.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                Ok(json!({ "ok": true }))
+            }
             (Method::Post, "/api/ev") => guarded(|| ev(db, &body)),
             (Method::Post, "/api/check_cond") => guarded(|| check_cond(db, &body)),
             (Method::Post, "/api/import_coe") => (|| -> Result<Value> {
@@ -143,6 +195,7 @@ pub fn serve(
         let r = Response::from_string(v.to_string()).with_status_code(code).with_header(header("application/json"));
         let _ = req.respond(r);
     }
+    });
     Ok(())
 }
 
@@ -308,7 +361,7 @@ struct SimReq {
     seed: Option<u64>,
 }
 
-fn sim(db: &Db, body: &str) -> Result<Value> {
+fn sim(db: &Db, body: &str, ctl: &craft_sim::Control) -> Result<Value> {
     let r: SimReq = serde_json::from_str(body).context("invalid strategy")?;
     if r.runs == 0 || r.runs > 50_000_000 {
         bail!("runs must be between 1 and 50,000,000");
@@ -317,7 +370,7 @@ fn sim(db: &Db, body: &str) -> Result<Value> {
     let seed = r.seed.unwrap_or_else(|| {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64)
     });
-    let rep = craft_sim::simulate(&s, r.runs, seed);
+    let rep = craft_sim::simulate_with(&s, r.runs, seed, ctl, true);
     let mut total_used = [0u64; N_ACTIONS];
     for e in rep.ends.values() {
         for (a, b) in total_used.iter_mut().zip(e.used) {
@@ -366,6 +419,8 @@ fn sim(db: &Db, body: &str) -> Result<Value> {
     let secs = rep.elapsed.as_secs_f64();
     Ok(json!({
         "runs": rep.runs,
+        "requested_runs": r.runs,
+        "stopped": rep.stopped,
         "seed": rep.seed.to_string(),
         "elapsed_ms": secs * 1000.0,
         "threads": rayon::current_num_threads(),

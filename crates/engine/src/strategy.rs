@@ -424,6 +424,11 @@ impl Strategy {
     }
 
     /// Number of transitions over all states (size of the `edges` counter slice).
+    /// Steps after which a run ends as `RunEnd::StepLimit`.
+    pub fn max_steps(&self) -> u32 {
+        self.max_steps
+    }
+
     pub fn n_edges(&self) -> usize {
         self.n_edges
     }
