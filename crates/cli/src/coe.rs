@@ -493,3 +493,340 @@ pub fn import(db: &Db, coe: &CoeData, text: &str) -> Result<Imported> {
     ctx.notes.extend(compiled.warnings);
     Ok(Imported { strategy, notes: ctx.notes })
 }
+
+// ======================================================================
+// Second export format (beta.craftofexile.com simulator).
+//
+// {"game":"poe1","steps":[{id, index, title, position, action, failure,
+//   links:[{requirements, target, priority}], start, end}], startItem:{i, l, r, at, if, m}}
+//
+// Semantics replicated from the beta simulator worker:
+// * a step applies its action (`["legacy", <method tree ids...>, <params...>]`,
+//   or null for a check-only step), then tries its routes (links + start + end)
+//   in ascending `priority`; a route without requirements always matches; the
+//   first match wins; if none matches, `failure` applies (restart/loop/end);
+// * requirement groups are folded in order: `and` ANDs with what came before,
+//   `or` ORs, `not` groups must not all hold; `matches: N` means N of the
+//   group's elements, otherwise all of them;
+// * a mod element (`legacy.id` = RePoE mod group) with `tier: N > 0` means
+//   tier N or better; special elements are open/num affix counts.
+// ======================================================================
+
+/// Is this JSON the beta simulator's export format?
+pub fn is_v2(v: &Value) -> bool {
+    v["steps"].is_array() && v["startItem"].is_object()
+}
+
+/// Map a legacy action path to our action name.
+fn v2_action(step: usize, a: &Value, notes: &mut Vec<String>) -> Result<Option<String>> {
+    if a.is_null() {
+        return Ok(None);
+    }
+    let arr = a.as_array().ok_or_else(|| anyhow!("step {step}: unexpected action {a}"))?;
+    if arr.first().and_then(|x| x.as_str()) != Some("legacy") {
+        bail!("step {step}: action {a} is not in Craft of Exile's exported (\"legacy\") form; re-export the simulation");
+    }
+    let ids: Vec<u64> = arr[1..].iter().filter_map(|x| x.as_u64()).collect();
+    let params: Vec<&Value> = arr[1..].iter().filter(|x| !x.is_u64()).collect();
+    let tag = || params.first().and_then(|p| p.as_str()).map(str::to_lowercase);
+    let unsupported = || anyhow!("step {step}: Craft of Exile method {a} is not supported yet (basic currency and harvest only)");
+    let name = match ids.as_slice() {
+        [2, 3] => "transmutation".to_string(),
+        [2, 4] => "alteration".into(),
+        [2, 5, 6] | [2, 5] => "augmentation".into(),
+        [2, 8, 9] | [2, 8] => "regal".into(),
+        [2, 11] => "alchemy".into(),
+        [2, 12, 13] | [2, 12] => "chaos".into(),
+        [2, 15, 16] | [2, 15] => "exalted".into(),
+        [2, 19] => "annulment".into(),
+        [2, 20] => "scouring".into(),
+        [2, 21] => "divine".into(),
+        [57, 61] => format!("harvest_reforge_{}", tag().ok_or_else(unsupported)?),
+        [57, 58] => format!("harvest_augment_{}", tag().ok_or_else(unsupported)?),
+        [57, 59] => {
+            let p = params.first().ok_or_else(unsupported)?;
+            let (from, to) = (p["from"].as_str().unwrap_or(""), p["to"].as_str().unwrap_or(""));
+            notes.push(format!(
+                "step {step}: \"{from} to {to}\" conversion imported as the resistance swap \
+                 (the export doesn't say whether it was the damage or resistance version)"
+            ));
+            format!("harvest_{from}_to_{to}")
+        }
+        [57, 62] => {
+            let h = tag().unwrap_or_default();
+            if h.contains("more") {
+                "harvest_reforge_more_likely".into()
+            } else if h.contains("less") {
+                "harvest_reforge_less_likely".into()
+            } else {
+                return Err(unsupported());
+            }
+        }
+        _ => return Err(unsupported()),
+    };
+    // Make sure we really have that action (e.g. an unknown harvest tag).
+    name.parse::<craft_engine::action::Action>().map_err(|e| anyhow!("step {step}: {e}"))?;
+    Ok(Some(name))
+}
+
+/// One requirement element as our condition JSON.
+fn v2_element(step: usize, e: &Value, pool: &Pool, db: &Db, notes: &mut Vec<String>) -> Value {
+    let id = e["id"].as_str().map(str::to_string).or_else(|| id_str(&e["id"])).unwrap_or_default();
+    let tier = as_u64(&e["tier"]).unwrap_or(0);
+    if let Some(special) = id.strip_prefix("special:") {
+        let kind = special.split(':').next().unwrap_or("");
+        let at_least = |key: &str, n: u64| json!({ key: { "min": n } });
+        return match kind {
+            "open-affix" => at_least("open_affixes", tier.max(1)),
+            "open-prefix" => at_least("open_prefixes", tier.max(1)),
+            "open-suffix" => at_least("open_suffixes", tier.max(1)),
+            "num-affix" => at_least("total_mods", tier),
+            "num-prefix" => at_least("prefixes", tier),
+            "num-suffix" => at_least("suffixes", tier),
+            other => {
+                notes.push(format!("step {step}: condition \"{other}\" is not supported yet; treated as never true"));
+                json!({ "always": false })
+            }
+        };
+    }
+    // Mod element: legacy.id is the RePoE mod group.
+    let Some(group) = e["legacy"]["id"].as_str() else {
+        notes.push(format!("step {step}: mod condition {id} has no RePoE id; treated as never true"));
+        return json!({ "always": false });
+    };
+    let Some(gid) = db.groups.get(group) else {
+        notes.push(format!("step {step}: unknown mod group \"{group}\"; treated as never true"));
+        return json!({ "always": false });
+    };
+    let types: BTreeSet<u32> =
+        pool.mods.iter().filter(|pm| db.mods[pm.def as usize].groups.contains(&gid)).map(|pm| pm.mod_type).collect();
+    if types.is_empty() {
+        notes.push(format!("step {step}: \"{group}\" can't roll on this item; treated as never true"));
+        return json!({ "always": false });
+    }
+    let mut m = Map::new();
+    if types.len() == 1 {
+        m.insert("type".into(), json!(db.types.name(*types.iter().next().unwrap())));
+    } else {
+        m.insert("group".into(), json!(group));
+        if tier > 0 {
+            notes.push(format!(
+                "step {step}: \"{group}\" spans several mod types; its tier filter applies per type"
+            ));
+        }
+    }
+    if tier > 0 {
+        m.insert("tier".into(), json!({ "max": tier }));
+    }
+    if e["state"].as_array().is_some_and(|s| s.iter().any(|x| x == "fractured")) {
+        m.insert("fractured".into(), json!(true));
+    }
+    json!({ "has": Value::Object(m) })
+}
+
+/// Requirement groups as one condition (None = no requirements: always matches).
+fn v2_requirements(step: usize, req: &Value, pool: &Pool, db: &Db, notes: &mut Vec<String>) -> Option<Value> {
+    let groups = req.as_array()?;
+    let mut expr: Option<Value> = None;
+    let mut nots: Vec<Value> = Vec::new();
+    for g in groups {
+        let elems: Vec<Value> =
+            g["elements"].as_array().into_iter().flatten().map(|e| v2_element(step, e, pool, db, notes)).collect();
+        let gc = match as_u64(&g["matches"]) {
+            Some(k) if (k as usize) < elems.len() => json!({ "count": { "of": elems, "min": k } }),
+            _ if elems.len() == 1 => elems.into_iter().next().unwrap(),
+            _ if elems.is_empty() => json!({ "always": true }),
+            _ => json!({ "all": elems }),
+        };
+        match g["type"].as_str().unwrap_or("and") {
+            "not" => {
+                if g.to_string().contains("special:") {
+                    notes.push(format!("step {step}: a NOT group with affix-count conditions is approximated"));
+                }
+                nots.push(gc)
+            }
+            "or" => expr = Some(match expr.take() { None => gc, Some(x) => json!({ "any": [x, gc] }) }),
+            _ => expr = Some(match expr.take() { None => gc, Some(x) => json!({ "all": [x, gc] }) }),
+        }
+    }
+    let base = expr.unwrap_or(json!({ "always": true }));
+    Some(if nots.is_empty() {
+        base
+    } else {
+        let n = if nots.len() == 1 { nots.pop().unwrap() } else { json!({ "all": nots }) };
+        json!({ "all": [base, { "not": n }] })
+    })
+}
+
+pub fn import_v2(db: &Db, text: &str) -> Result<Imported> {
+    let v: Value = serde_json::from_str(text).context("not valid JSON")?;
+    if !is_v2(&v) {
+        bail!("not a Craft of Exile (beta) simulator export");
+    }
+    if v["game"].as_str().is_some_and(|g| g != "poe1") {
+        bail!("this is a {} export; only poe1 is supported", v["game"]);
+    }
+    let si = &v["startItem"];
+    let base_id = si["i"].as_str().ok_or_else(|| anyhow!("export has no start item base (startItem.i)"))?;
+    let base = &db.bases[db.find_base(base_id).with_context(|| format!("base {base_id}"))?];
+    let ilvl = as_u64(&si["l"]).unwrap_or(86).min(100) as u32;
+    let rarity = si["r"].as_str().unwrap_or("normal").to_string();
+    let enchant = si["at"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
+    let mut notes = Vec::new();
+    let mut influences = Vec::new();
+    for x in si["if"].as_array().into_iter().flatten() {
+        match x.as_str().map(|s| s.parse::<Influence>()) {
+            Some(Ok(i)) => influences.push(i),
+            _ => notes.push(format!("influence {x} not recognised; ignored")),
+        }
+    }
+    if si["m"].as_array().is_some_and(|m| !m.is_empty()) {
+        notes.push("the start item's existing mods are not imported yet; it starts with no mods".into());
+    }
+    let pool = Pool::build(db, &base.name, ilvl, &influences, enchant.as_deref(), Rules::default())
+        .with_context(|| format!("start item {}", base.name))?;
+
+    let mut steps: Vec<&Value> = v["steps"].as_array().unwrap().iter().collect();
+    if steps.is_empty() {
+        bail!("the export has no steps");
+    }
+    steps.sort_by_key(|s| as_u64(&s["index"]).unwrap_or(0));
+    let slug = |t: &str| -> String {
+        let s: String = t.trim().chars().map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect();
+        s.trim_matches('_').to_string()
+    };
+    let mut name_of: HashMap<String, String> = HashMap::new();
+    for (k, s) in steps.iter().enumerate() {
+        let title = s["title"].as_str().unwrap_or("step");
+        let mut n = format!("{}_{}", k + 1, slug(title));
+        if n.ends_with('_') {
+            n.pop();
+        }
+        name_of.insert(id_str(&s["id"]).unwrap_or_default(), n);
+    }
+
+    let mut states = Map::new();
+    let mut pos = Map::new();
+    let mut uses_success = false;
+    let mut uses_end_fail = false;
+    for (k, s) in steps.iter().enumerate() {
+        let step = k + 1;
+        let me = name_of[&id_str(&s["id"]).unwrap_or_default()].clone();
+        let action = v2_action(step, &s["action"], &mut notes)?;
+
+        // Routes in priority order.
+        let mut routes: Vec<(u64, String, Option<Value>, String)> = Vec::new(); // (priority, target, cond, label)
+        for l in s["links"].as_array().into_iter().flatten() {
+            let target = id_str(&l["target"]).unwrap_or_default();
+            let to = name_of.get(&target).cloned().ok_or_else(|| anyhow!("step {step}: link to unknown step {target}"))?;
+            routes.push((as_u64(&l["priority"]).unwrap_or(0), to.clone(), v2_requirements(step, &l["requirements"], &pool, db, &mut notes), to));
+        }
+        if s["end"].is_object() {
+            uses_success = true;
+            let e = &s["end"];
+            routes.push((as_u64(&e["priority"]).unwrap_or(0), "success".into(), v2_requirements(step, &e["requirements"], &pool, db, &mut notes), "End".into()));
+        }
+        if s["start"].is_object() {
+            let e = &s["start"];
+            notes.push(format!("step {step}: route to Start imported as a restart on a fresh base"));
+            routes.push((as_u64(&e["priority"]).unwrap_or(0), RESTART_TARGET.into(), v2_requirements(step, &e["requirements"], &pool, db, &mut notes), "Start".into()));
+        }
+        routes.sort_by_key(|r| r.0);
+
+        let mut transitions = Vec::new();
+        let mut unconditional = false;
+        for (_, to, cond, label) in &routes {
+            if unconditional {
+                notes.push(format!(
+                    "step {step} (\"{}\"): the route to {label} can never be taken; an earlier route always matches. \
+                     (Craft of Exile behaves the same; reorder the routes if that wasn't intended.)",
+                    s["title"].as_str().unwrap_or("")
+                ));
+                continue;
+            }
+            match cond {
+                Some(c) => transitions.push(json!({ "if": c, "goto": to })),
+                None => {
+                    transitions.push(json!({ "goto": to }));
+                    unconditional = true;
+                }
+            }
+        }
+        if !unconditional {
+            let fallback = match s["failure"].as_str().unwrap_or("restart") {
+                "loop" => me.clone(),
+                "end" => {
+                    uses_end_fail = true;
+                    "ended".to_string()
+                }
+                _ => RESTART_TARGET.to_string(),
+            };
+            transitions.push(json!({ "goto": fallback }));
+        }
+        let mut st = Map::new();
+        if let Some(a) = action {
+            st.insert("do".into(), json!([a]));
+        }
+        st.insert("transitions".into(), Value::Array(transitions));
+        st.insert("note".into(), json!(format!("Craft of Exile: {}", s["title"].as_str().unwrap_or(""))));
+        states.insert(me.clone(), Value::Object(st));
+        if let (Some(x), Some(y)) = (s["position"]["x"].as_f64(), s["position"]["y"].as_f64()) {
+            pos.insert(me, json!([(x * 1.9).round() + 30.0, (y * 1.9).round() + 60.0]));
+        }
+    }
+    if uses_success {
+        states.insert("success".into(), json!({ "outcome": "success" }));
+    }
+    if uses_end_fail {
+        states.insert("ended".into(), json!({ "outcome": "ended (no route matched)" }));
+    }
+
+    let start = id_str(&v["startingStep"])
+        .and_then(|id| name_of.get(&id).cloned())
+        .unwrap_or_else(|| name_of[&id_str(&steps[0]["id"]).unwrap_or_default()].clone());
+    let mut item = json!({ "base": base.name, "ilvl": ilvl, "rarity": rarity });
+    if let Some(e) = &pool.enchant {
+        item["enchant"] = json!(e);
+    }
+    if !influences.is_empty() {
+        item["influences"] = json!(influences.iter().map(|i| i.name()).collect::<Vec<_>>());
+    }
+    let mut ui = json!({ "imported_from": "craftofexile-beta" });
+    if !pos.is_empty() {
+        ui["pos"] = Value::Object(pos);
+    }
+    let strategy = json!({ "item": item, "start": start, "max_steps": 1_000_000, "states": states, "ui": ui });
+
+    let file: StrategyFile = serde_json::from_value(strategy.clone()).context("internal: imported strategy is invalid")?;
+    let compiled = Strategy::compile(db, &file).context("imported strategy does not compile")?;
+    notes.extend(compiled.warnings);
+    Ok(Imported { strategy, notes })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn imports_beta_export() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dir = root.join("repoe/data");
+        if !dir.exists() {
+            eprintln!("repoe/data missing; skipping");
+            return;
+        }
+        let db = Db::load(&dir).unwrap();
+        let text = std::fs::read_to_string(root.join("examples/coe-beta-cluster-export.json")).unwrap();
+        let imp = import_v2(&db, &text).unwrap();
+        let s = &imp.strategy;
+        assert_eq!(s["item"]["base"], "Medium Cluster Jewel");
+        assert_eq!(s["item"]["enchant"], "affliction_totem_damage");
+        assert_eq!(s["states"]["1_step_1"]["do"][0], "alchemy");
+        assert_eq!(s["states"]["2_step_2"]["do"][0], "harvest_reforge_attack");
+        // Step 1's passthrough link (priority 1) shadows its End route (priority 2).
+        assert_eq!(s["states"]["1_step_1"]["transitions"].as_array().unwrap().len(), 1);
+        assert!(imp.notes.iter().any(|n| n.contains("can never be taken")));
+        // Step 2: End if both notables, otherwise loop.
+        assert_eq!(s["states"]["2_step_2"]["transitions"][1]["goto"], "2_step_2");
+    }
+}

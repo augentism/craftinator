@@ -1,0 +1,67 @@
+{
+  "item": {
+    "base": "Medium Cluster Jewel",
+    "enchant": "affliction_totem_damage",
+    "ilvl": 100,
+    "rarity": "normal"
+  },
+  "max_steps": 1000000,
+  "start": "1_step_1",
+  "states": {
+    "1_step_1": {
+      "do": [
+        "alchemy"
+      ],
+      "note": "Craft of Exile: Step 1",
+      "transitions": [
+        {
+          "goto": "2_step_2"
+        }
+      ]
+    },
+    "2_step_2": {
+      "do": [
+        "harvest_reforge_attack"
+      ],
+      "note": "Craft of Exile: Step 2",
+      "transitions": [
+        {
+          "goto": "success",
+          "if": {
+            "all": [
+              {
+                "has": {
+                  "type": "AfflictionNotableSleeplessSentries"
+                }
+              },
+              {
+                "has": {
+                  "type": "AfflictionNotableAncestralEcho"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "goto": "2_step_2"
+        }
+      ]
+    },
+    "success": {
+      "outcome": "success"
+    }
+  },
+  "ui": {
+    "imported_from": "craftofexile-beta",
+    "pos": {
+      "1_step_1": [
+        68.0,
+        98.0
+      ],
+      "2_step_2": [
+        539.0,
+        102.0
+      ]
+    }
+  }
+}

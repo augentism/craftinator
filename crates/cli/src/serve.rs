@@ -82,10 +82,15 @@ pub fn serve(
             (Method::Post, "/api/ev") => guarded(|| ev(db, &body)),
             (Method::Post, "/api/check_cond") => guarded(|| check_cond(db, &body)),
             (Method::Post, "/api/import_coe") => (|| -> Result<Value> {
-                if coe.is_none() {
-                    coe = Some(crate::coe::CoeData::load(coe_path)?);
-                }
-                let imp = crate::coe::import(db, coe.as_ref().unwrap(), &body)?;
+                let v: Value = serde_json::from_str(&body).context("not valid JSON")?;
+                let imp = if crate::coe::is_v2(&v) {
+                    crate::coe::import_v2(db, &body)?
+                } else {
+                    if coe.is_none() {
+                        coe = Some(crate::coe::CoeData::load(coe_path)?);
+                    }
+                    crate::coe::import(db, coe.as_ref().unwrap(), &body)?
+                };
                 Ok(json!({ "strategy": imp.strategy, "notes": imp.notes }))
             })(),
             (Method::Get, "/api/templates") => templates(),

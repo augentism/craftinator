@@ -206,11 +206,28 @@ See `examples/`.
 
 ## Importing Craft of Exile exports
 
-Run `scripts/fetch-coe-data.sh` once to download Craft of Exile's data file into `coe-data/`.
-It maps Craft of Exile's mod and base ids; re-run it after game patches. Then either:
+Two export formats are supported, and the format is detected automatically. Either:
 
-- paste the export into the UI's **Import JSON** dialog (it's detected automatically), or
+- paste the export into the UI's **Import JSON** dialog, or
 - run `craftinator coe-import export.json -o strategy.json`.
+
+**Beta simulator exports** (beta.craftofexile.com: `{"steps": [...], "startItem": {...}}`) need
+no extra data: they reference RePoE base ids, mod groups and cluster enchant tags directly.
+
+- Each step becomes a state: its action, then its routes, tried in ascending `priority`.
+- A route without requirements always matches, and the first match wins.
+- If no route matches, the step's "on no valid route" setting applies: restart → `@restart`,
+  loop → back to the same state, end → an "ended" outcome.
+- Requirement groups combine as in Craft of Exile: `and` / `or` fold in order, `not` must not
+  hold, and `matches: N` means N of the group.
+- Supported actions: basic currency and harvest (Reforge, Augment, resistance conversions,
+  more/less likely).
+- Routes that can never be taken (behind an earlier route that always matches) are listed in
+  the import notes. Craft of Exile behaves the same way.
+
+**Classic simulator exports** (`{"settings": ..., "config": [...]}`) use Craft of Exile's own
+mod and base ids. Run `scripts/fetch-coe-data.sh` once to download their data file into
+`coe-data/`; re-run it after game patches.
 
 Each Craft of Exile step becomes a state with two routes, win and fail. Mods are matched to
 RePoE by affix, mod group and per-tier item levels. The import notes list every mapping, plus

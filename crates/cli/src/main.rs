@@ -155,9 +155,14 @@ fn main() -> Result<()> {
         Cmd::Ev { file } => cmd_ev(&load_db(&cli.data)?, &file),
         Cmd::CoeImport { file, out } => {
             let db = load_db(&cli.data)?;
-            let coe = coe::CoeData::load(&cli.coe_data)?;
             let text = std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
-            let imp = coe::import(&db, &coe, &text)?;
+            // Two Craft of Exile export formats: the beta one needs no extra data.
+            let is_v2 = serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|v| coe::is_v2(&v));
+            let imp = if is_v2 {
+                coe::import_v2(&db, &text)?
+            } else {
+                coe::import(&db, &coe::CoeData::load(&cli.coe_data)?, &text)?
+            };
             for n in &imp.notes {
                 eprintln!("note: {n}");
             }

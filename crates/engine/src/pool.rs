@@ -139,7 +139,7 @@ impl Pool {
             };
             let s = skills
                 .iter()
-                .find(|s| s.id == e || s.name.eq_ignore_ascii_case(e))
+                .find(|s| s.id == e || s.name.eq_ignore_ascii_case(e) || db.tags.name(s.tag) == e)
                 .ok_or_else(|| anyhow::anyhow!("unknown {} enchant '{e}'", base.name))?;
             tags.insert(s.tag);
             enchant_id = Some(s.id.clone());

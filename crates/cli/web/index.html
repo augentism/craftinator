@@ -1426,7 +1426,7 @@ $("#btnExport").onclick = () => ioModal("Export strategy (works with `craftinato
 $("#btnImport").onclick = () => ioModal("Import strategy JSON (ours, or a Craft of Exile simulator export)", "", async (txt) => {
   const j = JSON.parse(txt);
   if (!confirmDiscard()) return;
-  if (j.config && j.settings) {
+  if ((j.config && j.settings) || (j.steps && j.startItem)) {
     // Craft of Exile export: the server translates it.
     const r = await api("/api/import_coe", j);
     load(r.strategy); changed();
