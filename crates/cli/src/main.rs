@@ -68,6 +68,8 @@ enum Cmd {
         #[arg(long)]
         threads: Option<usize>,
     },
+    /// Exact expected values of a strategy (Markov chain analysis, no simulation).
+    Ev { file: PathBuf },
     /// Convert a Craft of Exile simulator export into a strategy file.
     CoeImport {
         file: PathBuf,
@@ -142,6 +144,7 @@ fn main() -> Result<()> {
             set_threads(threads)?;
             cmd_calc(&load_db(&cli.data)?, &file, verify)
         }
+        Cmd::Ev { file } => cmd_ev(&load_db(&cli.data)?, &file),
         Cmd::CoeImport { file, out } => {
             let db = load_db(&cli.data)?;
             let coe = coe::CoeData::load(&cli.coe_data)?;
@@ -346,6 +349,54 @@ fn cmd_calc(db: &Db, file: &Path, verify: Option<u64>) -> Result<()> {
             100.0 * se,
             t.elapsed()
         );
+    }
+    Ok(())
+}
+
+fn cmd_ev(db: &Db, file: &Path) -> Result<()> {
+    let json = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+    let s = Strategy::from_json(db, &json).with_context(|| format!("in {}", file.display()))?;
+    let t = Instant::now();
+    let r = craft_engine::ev::analyze(&s)?;
+    println!(
+        "exact EV over {} chain states in {:.2?}{}",
+        r.nodes,
+        t.elapsed(),
+        if r.approximate { " [approximate]" } else { "" }
+    );
+    for n in &r.notes {
+        println!("note: {n}");
+    }
+    let unit = if s.has_prices { "cost" } else { "currency used" };
+    let per_run: f64 = if s.has_prices {
+        r.used.iter().zip(&s.prices).map(|(u, p)| u * p).sum()
+    } else {
+        r.used.iter().sum()
+    };
+    println!("expected {unit} per run: {per_run:.4}, steps {:.2}, fresh bases {:.3}", r.steps, 1.0 + r.restarts);
+    for (end, p) in &r.ends {
+        let name = s.describe_end(end);
+        println!("\n== {name}: {:.4}%", 100.0 * p);
+        if matches!(end, RunEnd::Outcome(_)) && *p > 0.0 {
+            println!("   expected total {unit} per '{name}': {:.3}", per_run / p);
+            let used: Vec<String> = Currency::ALL
+                .iter()
+                .filter(|c| r.used[c.index()] > 0.0)
+                .map(|&c| format!("{c} {:.3}", r.used[c.index()] / p))
+                .collect();
+            println!("   currency per '{name}': {}", used.join(", "));
+        }
+    }
+    println!("\nroutes (expected times per run, share of exits from that state):");
+    let mut k = 0usize;
+    for (state, targets) in s.edge_layout() {
+        let counts = &r.edges[k..k + targets.len()];
+        k += targets.len();
+        let total: f64 = counts.iter().sum();
+        for (i, (t, c)) in targets.iter().zip(counts).enumerate() {
+            let pct = if total > 0.0 { 100.0 * c / total } else { 0.0 };
+            println!("   {state} #{} -> {t}: {c:.4} ({pct:.4}%)", i + 1);
+        }
     }
     Ok(())
 }

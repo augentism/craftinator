@@ -37,6 +37,7 @@ Update with `git -C repoe pull`. Override the location with `--data DIR` or `CRA
 | `sim FILE [--runs N] [--seed S] [--threads T]` | Monte Carlo of a whole strategy; same seed gives the same result on any thread count |
 | `serve [--addr 127.0.0.1:7878]` | web UI: flowchart strategy editor with affix autocomplete; runs sims on all cores |
 | `coe-import FILE [-o OUT]` | convert a Craft of Exile simulator export into a strategy file |
+| `ev FILE` | exact expected values of a whole strategy (Markov chain analysis, no simulation) |
 
 ## Web UI
 
@@ -176,6 +177,25 @@ open/count affix conditions. Not yet: fossils, essences, harvest, bench crafts, 
 After a simulation, each flowchart line is labelled with the share of exits from its state that
 took it, and how many times it was taken. Hover a label for the exact count and the average per
 run. `sim` prints the same table. Compare these directly to Craft of Exile's per-step pass rates.
+
+## Exact expected values (`ev` / Calculate EV)
+
+**Calculate EV** in the UI, or `craftinator ev FILE`, computes the same numbers as a simulation,
+but exactly and usually in milliseconds:
+
+- the probability of each outcome
+- the expected currency and cost per success
+- each route's exact share of exits and its expected uses per run
+
+How it works: the strategy is turned into an absorbing Markov chain. Each node is a state plus
+the item, lumped like `calc` lumps it: mods any condition mentions are tracked individually,
+the rest pooled per affix. States that start with a reroll (alteration, chaos, scouring) don't
+depend on the incoming item, so they collapse to one node each. One linear solve then gives the
+expected visits to every node.
+
+A regression test checks the results against Monte Carlo on the example strategies. It is
+marked approximate under the same conditions as `calc`. It refuses strategies whose chain
+would exceed 3000 item states, and summed-stat conditions; use Run simulation for those.
 
 ## How `calc` works
 

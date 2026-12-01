@@ -167,15 +167,15 @@ pub struct TransitionSpec {
 }
 
 #[derive(Clone, Debug)]
-enum CState {
+pub(crate) enum CState {
     Terminal(u16),
     Act { actions: Vec<Currency>, transitions: Vec<CTrans> },
 }
 
 #[derive(Clone, Debug)]
-struct CTrans {
-    cond: Option<CCond>,
-    goto: u16,
+pub(crate) struct CTrans {
+    pub(crate) cond: Option<CCond>,
+    pub(crate) goto: u16,
 }
 
 /// How a run ended.
@@ -189,7 +189,7 @@ pub enum RunEnd {
 
 /// `goto` value meaning "start over with a fresh starting item".
 pub const RESTART_TARGET: &str = "@restart";
-const RESTART: u16 = u16::MAX;
+pub(crate) const RESTART: u16 = u16::MAX;
 
 #[derive(Clone, Debug)]
 pub struct RunResult {
@@ -211,11 +211,11 @@ pub struct Strategy {
     pub outcomes: Vec<String>,
     pub state_names: Vec<String>,
     pub warnings: Vec<String>,
-    states: Vec<CState>,
+    pub(crate) states: Vec<CState>,
     /// First flat edge index of each state's transitions (for route counters).
-    edge_offsets: Vec<u32>,
+    pub(crate) edge_offsets: Vec<u32>,
     n_edges: usize,
-    start: u16,
+    pub(crate) start: u16,
     max_steps: u32,
 }
 

@@ -67,6 +67,7 @@ pub fn serve(db: &Db, addr: &str, coe_path: &std::path::Path, store: &crate::sto
             (Method::Get, "/api/bases") => Ok(bases(db, &query_param(query, "q").unwrap_or_default())),
             (Method::Post, "/api/pool") => pool_info(db, &body),
             (Method::Post, "/api/sim") => sim(db, &body),
+            (Method::Post, "/api/ev") => ev(db, &body),
             (Method::Post, "/api/check_cond") => check_cond(db, &body),
             (Method::Post, "/api/import_coe") => (|| -> Result<Value> {
                 if coe.is_none() {
@@ -342,4 +343,61 @@ mod tests {
             assert!(s.warnings.is_empty(), "template {} warnings: {:?}", t["id"], s.warnings);
         }
     }
+}
+
+#[derive(Deserialize)]
+struct EvReq {
+    strategy: StrategyFile,
+}
+
+/// Exact expected values (Markov chain analysis) in the same shape as `sim`.
+fn ev(db: &Db, body: &str) -> Result<Value> {
+    let r: EvReq = serde_json::from_str(body).context("invalid strategy")?;
+    let s = Strategy::compile(db, &r.strategy)?;
+    let t0 = std::time::Instant::now();
+    let rep = craft_engine::ev::analyze(&s)?;
+    let per_run: f64 = if s.has_prices {
+        rep.used.iter().zip(&s.prices).map(|(u, p)| u * p).sum()
+    } else {
+        rep.used.iter().sum()
+    };
+    let ends: Vec<Value> = rep
+        .ends
+        .iter()
+        .map(|(end, p)| {
+            let per = |x: f64| if *p > 0.0 { Some(x / p) } else { None };
+            let cur: serde_json::Map<String, Value> = Currency::ALL
+                .iter()
+                .filter(|c| rep.used[c.index()] > 0.0)
+                .map(|&c| (c.name().to_string(), json!(per(rep.used[c.index()]))))
+                .collect();
+            json!({
+                "label": s.describe_end(end),
+                "kind": if matches!(end, RunEnd::Outcome(_)) { "outcome" } else { "error" },
+                "pct": 100.0 * p,
+                "cost_per": per(per_run),
+                "currency_per_occurrence": cur,
+            })
+        })
+        .collect();
+    let mut edges = serde_json::Map::new();
+    let mut k = 0usize;
+    for (state, targets) in s.edge_layout() {
+        let counts: Vec<f64> = rep.edges[k..k + targets.len()].to_vec();
+        k += targets.len();
+        edges.insert(state, json!({ "targets": targets, "counts": counts }));
+    }
+    Ok(json!({
+        "nodes": rep.nodes,
+        "elapsed_ms": t0.elapsed().as_secs_f64() * 1000.0,
+        "approximate": rep.approximate,
+        "notes": rep.notes,
+        "warnings": s.warnings,
+        "has_prices": s.has_prices,
+        "cost_per_run": per_run,
+        "steps": rep.steps,
+        "mean_bases": 1.0 + rep.restarts,
+        "ends": ends,
+        "edges": edges,
+    }))
 }

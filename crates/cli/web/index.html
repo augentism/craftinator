@@ -192,6 +192,7 @@ textarea.io { width: 100%; height: 50vh; font: 12px ui-monospace, monospace; }
       <div class="row"><label>Seed</label><input type="text" id="seed" placeholder="random" style="width:110px"></div>
       <div class="row"><label>Max steps</label><input type="number" id="maxSteps" style="width:110px" min="1"></div>
       <div class="row"><button class="primary" id="btnRun" style="width:100%">Run simulation</button></div>
+      <div class="row"><button id="btnEv" style="width:100%" title="Exact expected values from a Markov chain analysis of the flowchart (no simulation)">Calculate EV</button></div>
     </section>
     <section>
       <h2>How it works</h2>
@@ -689,25 +690,34 @@ function compactNum(n) {
   if (n >= 1e3) return (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + "k";
   return String(n);
 }
+// Expected counts are fractional: show 3 significant digits, compact when large.
+function expNum(x) {
+  if (x >= 1e4) return compactNum(Math.round(x));
+  if (x >= 100) return x.toFixed(0);
+  if (x >= 10) return x.toFixed(1);
+  return x.toPrecision(3).replace(/\.?0+$/, "");
+}
 function edgeStat(name, i) {
   if (!EDGE_STATS || EDGE_STATS.sig !== structureSig()) return null;
   const e = EDGE_STATS.edges[name];
   if (!e || i >= e.counts.length) return null;
   const total = e.counts.reduce((a, b) => a + b, 0);
   const c = e.counts[i];
-  return { count: c, pct: total ? (100 * c) / total : 0, perRun: c / EDGE_STATS.runs };
+  return { count: c, pct: total ? (100 * c) / total : 0, perRun: c / EDGE_STATS.runs, ev: EDGE_STATS.mode === "ev" };
 }
 function edgeLabel(x, y, st) {
   const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
   g.setAttribute("class", "e elabel");
   const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
-  title.textContent = `taken ${st.count.toLocaleString()} times (${st.pct.toFixed(3)}% of exits from this state), ${fmt(st.perRun, 3)} per run`;
+  title.textContent = st.ev
+    ? `expected ${fmt(st.count, 4)} times per run (${st.pct.toFixed(4)}% of exits from this state)`
+    : `taken ${st.count.toLocaleString()} times (${st.pct.toFixed(3)}% of exits from this state), ${fmt(st.perRun, 3)} per run`;
   const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
   const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
   text.setAttribute("x", x); text.setAttribute("y", y); text.setAttribute("text-anchor", "start");
   text.setAttribute("dominant-baseline", "central");
   const pct = st.pct >= 10 ? st.pct.toFixed(1) : st.pct >= 1 ? st.pct.toFixed(2) : st.pct.toFixed(3);
-  text.textContent = `${pct}% · ${compactNum(st.count)}`;
+  text.textContent = st.ev ? `${pct}% · ${expNum(st.count)}/run` : `${pct}% · ${compactNum(st.count)}`;
   g.append(title, rect, text);
   labelSvg.append(g);
   const b = text.getBBox();
@@ -1173,6 +1183,54 @@ function showResults(r) {
       h("div", { class: "muted small" }, `${fmt(e.count, 0)} runs`), tbl,
       e.sample ? h("div", { class: "sample" }, "sample: " + e.sample) : null));
   }
+}
+
+// ------------------------------------------------------------------ exact EV
+$("#btnEv").onclick = async () => {
+  const btn = $("#btnEv"), rb = $("#resultBody");
+  if (!S.start || !S.states[S.start] || S.states[S.start].outcome != null) {
+    rb.innerHTML = ""; rb.append(h("div", { class: "err" }, "No start state: add a state (not an outcome) and pick it under Start."));
+    return;
+  }
+  btn.disabled = true;
+  rb.innerHTML = ""; rb.append(h("span", { class: "spinner" }), " calculating…");
+  const sig = structureSig();
+  try {
+    const r = await api("/api/ev", { strategy: clean(toStrategy()) });
+    EDGE_STATS = { sig, runs: 1, edges: r.edges || {}, mode: "ev" };
+    drawEdges();
+    showEv(r);
+  } catch (e) {
+    rb.innerHTML = ""; rb.append(h("div", { class: "err" }, e.message));
+  } finally { btn.disabled = false; }
+};
+
+function showEv(r) {
+  const rb = $("#resultBody"); rb.innerHTML = "";
+  rb.append(h("div", { class: "muted small" },
+    h("b", {}, "Exact expected values"), ` · ${r.nodes} chain states · ${fmt(r.elapsed_ms, 2)} ms`,
+    r.approximate ? h("span", { class: "warn", title: r.notes.join("\n") }, " · approximate") : null));
+  for (const w of r.warnings) rb.append(h("div", { class: "warn small" }, "⚠ " + w));
+  if (r.notes.length) rb.append(h("ul", { class: "notes small" }, r.notes.map((n) => h("li", {}, n))));
+  const unit = r.has_prices ? "cost" : "currency items";
+  for (const e of r.ends) {
+    const tbl = h("table");
+    const rowT = (a, b) => tbl.append(h("tr", {}, h("td", { class: "muted" }, a), h("td", {}, b)));
+    if (e.kind === "outcome") {
+      for (const [c, v] of Object.entries(e.currency_per_occurrence)) rowT(`expected ${c} per ${e.label}`, fmt(v));
+      if (e.cost_per != null) rowT(`expected total ${unit} per ${e.label}`, fmt(e.cost_per));
+    }
+    rb.append(h("div", { class: "end" + (e.kind === "error" ? " error" : "") },
+      h("h4", {}, h("span", {}, e.label), h("span", { class: "big" }, fmt(e.pct, 4) + "%")),
+      h("div", { class: "muted small" }, "probability a run ends here"), tbl));
+  }
+  const tbl = h("table");
+  const rowT = (a, b) => tbl.append(h("tr", {}, h("td", { class: "muted" }, a), h("td", {}, b)));
+  rowT(`expected ${unit} per run`, fmt(r.cost_per_run));
+  rowT("expected steps per run", fmt(r.steps, 1));
+  if (r.mean_bases > 1.0000001) rowT("expected bases used per run", fmt(r.mean_bases, 3));
+  rb.append(h("div", { class: "end" }, h("h4", {}, h("span", {}, "Per run")), tbl));
+  rb.append(h("div", { class: "muted small" }, "Route labels show each route's share of exits from its state and the expected times it is taken per run."));
 }
 
 // ------------------------------------------------------------------ import / export
