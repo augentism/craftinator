@@ -13,6 +13,6 @@
       "title": "Ring: alch & scour",
       "description": "Same target as the chaos-spam template, rolled with alch + scour instead. Run both to see which method is cheaper at your prices."
     },
-    "pos": { "alch": [30, 60], "scour": [30, 330], "done": [460, 80] }
+    "pos": { "alch": [30, 60], "scour": [30, 330], "done": [510, 80] }
   }
 }

@@ -704,7 +704,7 @@ function edgeLabel(x, y, st) {
   title.textContent = `taken ${st.count.toLocaleString()} times (${st.pct.toFixed(3)}% of exits from this state), ${fmt(st.perRun, 3)} per run`;
   const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
   const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
-  text.setAttribute("x", x); text.setAttribute("y", y); text.setAttribute("text-anchor", "middle");
+  text.setAttribute("x", x); text.setAttribute("y", y); text.setAttribute("text-anchor", "start");
   text.setAttribute("dominant-baseline", "central");
   const pct = st.pct >= 10 ? st.pct.toFixed(1) : st.pct >= 1 ? st.pct.toFixed(2) : st.pct.toFixed(3);
   text.textContent = `${pct}% · ${compactNum(st.count)}`;
@@ -714,7 +714,6 @@ function edgeLabel(x, y, st) {
   rect.setAttribute("x", b.x - 5); rect.setAttribute("y", b.y - 2);
   rect.setAttribute("width", b.width + 10); rect.setAttribute("height", b.height + 4); rect.setAttribute("rx", 4);
 }
-const bez = (p0, p1, p2, p3) => (p0 + 3 * p1 + 3 * p2 + p3) / 8; // cubic Bézier at t = 0.5
 
 function drawEdges() {
   svg.querySelectorAll(".e").forEach((p) => p.remove());
@@ -736,7 +735,7 @@ function drawEdges() {
       const tgt = nodes[t.goto];
       if (!tgt) {
         // e.g. "@restart": no line to draw, label next to the port.
-        if (stat) labels.push([x1 + 52, y1, stat]);
+        if (stat) labels.push([x1 + 10, y1, stat]);
         return;
       }
       let d, pts;
@@ -750,7 +749,8 @@ function drawEdges() {
         pts = [[x1, y1], [x1 + dx, y1], [x2 - dx, y2], [x2, y2]];
       }
       d = `M${pts[0]} C${pts[1]} ${pts[2]} ${pts[3]}`;
-      if (stat) labels.push([bez(...pts.map((p) => p[0])), bez(...pts.map((p) => p[1])), stat]);
+      // Label sits right next to the route's dot, so it reads as part of that condition row.
+      if (stat) labels.push([x1 + 10, y1, stat]);
       const isElse = !t.if;
       const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
       p.setAttribute("class", "e"); p.setAttribute("d", d); p.setAttribute("fill", "none");

@@ -13,6 +13,6 @@
       "title": "Ring: chaos spam",
       "description": "Alch once, then chaos until the ring has 60+ life and at least two T1/T2 elemental resistances."
     },
-    "pos": { "alch": [30, 60], "chaos": [460, 60], "done": [890, 80] }
+    "pos": { "alch": [30, 60], "chaos": [510, 60], "done": [990, 80] }
   }
 }

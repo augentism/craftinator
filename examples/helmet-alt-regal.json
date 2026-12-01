@@ -30,6 +30,6 @@
       "title": "Helmet: alt-regal, scour on miss",
       "description": "Alt a Hubris Circlet until it has T1/T2 % energy shield, augment if the suffix is open, then regal. Keep it if the item also has T1–T3 life or a T1/T2 resistance; otherwise scour and start over."
     },
-    "pos": { "transmute": [30, 60], "alt": [460, 60], "aug": [460, 400], "regal": [890, 230], "scour": [890, 500], "done": [1320, 250] }
+    "pos": { "transmute": [30, 60], "alt": [510, 60], "aug": [510, 400], "regal": [990, 230], "scour": [990, 500], "done": [1470, 250] }
   }
 }

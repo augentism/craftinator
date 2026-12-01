@@ -25,6 +25,6 @@
       "title": "Flask: alt spam for one mod",
       "description": "Transmute, then alt until the flask has T1 increased duration. Each state checks its own result: hit → done, miss → alt again."
     },
-    "pos": { "transmute": [30, 60], "alt": [460, 60], "done": [890, 80] }
+    "pos": { "transmute": [30, 60], "alt": [510, 60], "done": [990, 80] }
   }
 }

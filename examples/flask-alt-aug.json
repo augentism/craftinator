@@ -28,6 +28,6 @@
       "title": "Flask: alt + aug for two mods",
       "description": "Transmute/alt until the flask has a T1 'reduced duration, increased effect' prefix and/or a T1 bleed-immunity suffix. With one of them and a free slot, augment; if the aug misses, back to alt."
     },
-    "pos": { "transmute": [30, 60], "alt": [460, 60], "aug": [460, 430], "done": [890, 250] }
+    "pos": { "transmute": [30, 60], "alt": [510, 60], "aug": [510, 430], "done": [990, 250] }
   }
 }
