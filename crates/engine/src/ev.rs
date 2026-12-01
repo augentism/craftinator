@@ -87,6 +87,17 @@ pub struct EvReport {
 }
 
 impl EvReport {
+    /// Expected cost per run: priced currency plus bases used (or the number of
+    /// currency items used when the strategy has no prices), like `Strategy::cost`.
+    pub fn cost_per_run(&self, s: &Strategy) -> f64 {
+        if s.has_prices {
+            let spent: f64 = self.used.iter().zip(&s.prices).map(|(u, p)| u * p).sum();
+            spent + s.base_cost * (1.0 + self.restarts)
+        } else {
+            self.used.iter().sum()
+        }
+    }
+
     pub fn prob(&self, end: &RunEnd) -> f64 {
         self.ends.iter().find(|(e, _)| e == end).map_or(0.0, |x| x.1)
     }

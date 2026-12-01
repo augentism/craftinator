@@ -23,6 +23,9 @@ fn chunk_rng(seed: u64, chunk: u64) -> Rng {
     Rng::seed(seed ^ chunk.wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(17))
 }
 
+/// How many finished items to keep per outcome (like Craft of Exile's "# stored").
+pub const SAMPLES_KEPT: usize = 24;
+
 #[derive(Clone, Debug)]
 pub struct EndStats {
     pub count: u64,
@@ -32,17 +35,36 @@ pub struct EndStats {
     /// Total `@restart`s (each one consumes a fresh base).
     pub restarts: u64,
     pub costs: Vec<f32>,
-    pub sample: Option<Item>,
+    /// Cheapest and costliest run.
+    pub cost_lo: f64,
+    pub cost_hi: f64,
+    /// Up to `SAMPLES_KEPT` finished items.
+    pub samples: Vec<Item>,
+    /// How many finished items had each pool mod (index into `Pool::mods`).
+    pub mod_counts: Vec<u64>,
 }
 
 impl EndStats {
-    fn new() -> Self {
-        EndStats { count: 0, cost_sum: 0.0, used: [0; N_ACTIONS], steps: 0, restarts: 0, costs: Vec::new(), sample: None }
+    fn new(n_mods: usize) -> Self {
+        EndStats {
+            count: 0,
+            cost_sum: 0.0,
+            used: [0; N_ACTIONS],
+            steps: 0,
+            restarts: 0,
+            costs: Vec::new(),
+            cost_lo: f64::INFINITY,
+            cost_hi: f64::NEG_INFINITY,
+            samples: Vec::new(),
+            mod_counts: vec![0; n_mods],
+        }
     }
 
     fn add(&mut self, r: &RunResult, cost: f64, keep_costs: bool) {
         self.count += 1;
         self.cost_sum += cost;
+        self.cost_lo = self.cost_lo.min(cost);
+        self.cost_hi = self.cost_hi.max(cost);
         for (a, &b) in self.used.iter_mut().zip(&r.used) {
             *a += b as u64;
         }
@@ -51,23 +73,35 @@ impl EndStats {
         if keep_costs {
             self.costs.push(cost as f32);
         }
-        if self.sample.is_none() {
-            self.sample = Some(r.item);
+        if self.samples.len() < SAMPLES_KEPT {
+            self.samples.push(r.item);
+        }
+        for m in r.item.mods() {
+            self.mod_counts[m.pm as usize] += 1;
         }
     }
 
     fn merge(&mut self, o: EndStats) {
         self.count += o.count;
         self.cost_sum += o.cost_sum;
+        self.cost_lo = self.cost_lo.min(o.cost_lo);
+        self.cost_hi = self.cost_hi.max(o.cost_hi);
         for (a, b) in self.used.iter_mut().zip(o.used) {
             *a += b;
         }
         self.steps += o.steps;
         self.restarts += o.restarts;
         self.costs.extend(o.costs);
-        if self.sample.is_none() {
-            self.sample = o.sample;
+        let room = SAMPLES_KEPT.saturating_sub(self.samples.len());
+        self.samples.extend(o.samples.into_iter().take(room));
+        for (a, b) in self.mod_counts.iter_mut().zip(o.mod_counts) {
+            *a += b;
         }
+    }
+
+    /// Cheapest and costliest run.
+    pub fn cost_range(&self) -> Option<(f64, f64)> {
+        (self.count > 0).then_some((self.cost_lo, self.cost_hi))
     }
 
     pub fn mean_cost(&self) -> f64 {
@@ -148,8 +182,8 @@ pub fn simulate(s: &Strategy, runs: u64, seed: u64) -> SimReport {
                     acc.edges = vec![0; s.n_edges()];
                 }
                 let r = s.run_counted(&mut rng, Some(&mut acc.edges));
-                let cost = s.cost(&r.used);
-                acc.ends.entry(r.end).or_insert_with(EndStats::new).add(&r, cost, keep);
+                let cost = s.cost(&r);
+                acc.ends.entry(r.end).or_insert_with(|| EndStats::new(s.pool.mods.len())).add(&r, cost, keep);
             }
             acc
         })

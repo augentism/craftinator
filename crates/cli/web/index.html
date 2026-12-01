@@ -158,6 +158,13 @@ button.ghost.on { color: var(--accent); border-color: var(--accent); }
 .end table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 4px; }
 .end td { padding: 1px 0; }
 .end td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+button.mini { padding: 0 8px; min-width: 0; line-height: 18px; }
+.sample-nav { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.samples .sample { margin-top: 4px; }
+.dist-wrap { margin-top: 6px; }
+.dist-wrap summary { cursor: pointer; color: var(--muted, #8b93a1); }
+table.dist td { vertical-align: top; padding: 2px 4px; }
+table.dist td.num { text-align: right; white-space: nowrap; }
 .sample { white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.45 ui-monospace, monospace; background: #0f1115; border-radius: 5px; padding: 6px; margin-top: 6px; color: #c9cfd8; }
 .spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--muted); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -2px; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -184,6 +191,7 @@ textarea.io { width: 100%; height: 50vh; font: 12px ui-monospace, monospace; }
       <h2>Item</h2>
       <div class="row"><label>Base</label><div class="ac" id="baseAc" style="flex:1"></div></div>
       <div class="row"><label>Item level</label><input type="number" id="ilvl" min="1" max="100"></div>
+      <div class="row"><label>Base cost</label><input type="number" id="baseCost" step="any" min="0" style="width:90px" placeholder="0" title="Price of one base item. Charged for the first base and every fresh base after a restart"><span class="muted small" id="baseCostUnit"></span></div>
       <div class="row"><label>Start as</label>
         <select id="rarity"><option value="normal">normal</option><option value="magic">magic</option><option value="rare">rare</option></select>
         <span class="muted small">(no mods)</span>
@@ -368,6 +376,7 @@ function toStrategy({ effective = false } = {}) {
   const out = { item: { base: S.item.base, ilvl: S.item.ilvl, influences: S.item.influences, rarity: S.item.rarity,
       ...(S.item.enchant ? { enchant: S.item.enchant } : {}) },
     prices: {}, defs: S.defs, start: S.start, max_steps: S.max_steps, states: {}, ui: S.ui };
+  if (S.base_cost > 0) out.base_cost = S.base_cost;
   for (const [k, v] of Object.entries(effective ? effectivePrices() : S.prices)) if (v) out.prices[k] = v;
   for (const [n, st] of Object.entries(S.states)) {
     if (st.outcome != null) out.states[n] = { outcome: st.outcome };
@@ -436,6 +445,9 @@ function renderPrices() {
     : "Using market prices";
   for (const b of document.querySelectorAll("#unitSeg button")) b.classList.toggle("on", b.dataset.u === UNIT);
   renderNinjaStatus();
+  const bc = $("#baseCost");
+  if (document.activeElement !== bc) bc.value = S.base_cost ? sig4(toUnit(S.base_cost)) : "";
+  $("#baseCostUnit").textContent = unitName();
   const pr = $("#prices");
   if (!pr) return; // popup closed
   pr.innerHTML = "";
@@ -598,6 +610,7 @@ const baseAc = makeAutocomplete($("#baseAc"), {
   onPick: (b, input) => { input.value = b.name; S.item.base = b.name; S.item.influences = []; delete S.item.enchant; changed(); refreshPool(); },
 });
 $("#ilvl").addEventListener("change", (e) => { S.item.ilvl = num(e.target.value) || 1; changed(); refreshPool(); });
+$("#baseCost").addEventListener("input", (e) => { const v = num(e.target.value); if (v) S.base_cost = fromUnit(v); else delete S.base_cost; changed(); });
 $("#rarity").addEventListener("change", (e) => { S.item.rarity = e.target.value; changed(); });
 $("#runs").addEventListener("change", (e) => { S.ui.runs = num(e.target.value) || 100000; changed(); });
 $("#maxSteps").addEventListener("change", (e) => { S.max_steps = num(e.target.value) || 100000; changed(); });
@@ -1391,12 +1404,45 @@ function showResults(r) {
     }
     rowT(`${unit} in these runs (mean)`, money(e.mean_cost));
     if (e.p50 != null) rowT("p50 / p90 / p99", `${money(e.p50)} / ${money(e.p90)} / ${money(e.p99)}`);
+    if (e.cost_min != null) rowT("cheapest / costliest run", `${money(e.cost_min)} / ${money(e.cost_max)}`);
     rowT("mean steps", fmt(e.mean_steps, 1));
+    if (e.mean_bases > 1.0000001) rowT("bases per run", fmt(e.mean_bases, 3));
     rb.append(h("div", { class: "end" + (e.kind === "error" ? " error" : "") },
       h("h4", {}, h("span", {}, e.label), h("span", { class: "big" }, fmt(e.pct, 3) + "%")),
       h("div", { class: "muted small" }, `${fmt(e.count, 0)} runs`), tbl,
-      e.sample ? h("div", { class: "sample" }, "sample: " + e.sample) : null));
+      sampleBrowser(e.samples || []), modDistribution(e.mods || [])));
   }
+}
+
+/** Step through the finished items kept for one outcome. */
+function sampleBrowser(samples) {
+  if (!samples.length) return null;
+  let i = 0;
+  const box = h("div", { class: "sample" });
+  const label = h("span", { class: "muted small" });
+  const show = () => { box.textContent = samples[i]; label.textContent = `item ${i + 1} of ${samples.length}`; };
+  const step = (d) => () => { i = (i + d + samples.length) % samples.length; show(); };
+  show();
+  return h("div", { class: "samples" },
+    samples.length > 1 ? h("div", { class: "sample-nav" },
+      h("button", { class: "mini", onclick: step(-1), title: "Previous item" }, "‹"), label,
+      h("button", { class: "mini", onclick: step(1), title: "Next item" }, "›")) : null,
+    box);
+}
+
+/** How often each mod type ended up on the finished items, with tier breakdown. */
+function modDistribution(mods) {
+  if (!mods.length) return null;
+  const tbl = h("table", { class: "dist" });
+  for (const m of mods) {
+    const tiers = m.tiers.slice(0, 4).map((t) => `T${t.tier} ${fmt(t.pct, 1)}%`).join(" · ")
+      + (m.tiers.length > 4 ? ` · +${m.tiers.length - 4} lower tiers` : "");
+    tbl.append(h("tr", { title: m.type },
+      h("td", { class: "muted" }, m.affix === "prefix" ? "P" : m.affix === "suffix" ? "S" : ""),
+      h("td", {}, m.text, h("div", { class: "muted small" }, tiers)),
+      h("td", { class: "num" }, fmt(m.pct, 1) + "%")));
+  }
+  return h("details", { class: "dist-wrap" }, h("summary", { class: "small" }, `Mods on these items (${mods.length})`), tbl);
 }
 
 // ------------------------------------------------------------------ exact EV

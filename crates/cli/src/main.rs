@@ -337,7 +337,10 @@ fn cmd_sim(db: &Db, file: &Path, runs: u64, seed: Option<u64>, as_json: bool) ->
         if e.restarts > 0 {
             println!("   mean bases used: {:.2}", 1.0 + e.restarts as f64 / e.count.max(1) as f64);
         }
-        if let Some(item) = &e.sample {
+        if let Some((lo, hi)) = e.cost_range() {
+            println!("   cheapest run {lo:.2}, costliest run {hi:.2}");
+        }
+        if let Some(item) = e.samples.first() {
             println!("   sample: {}", item_block(db, &s.pool, item).replace('\n', "\n   "));
         }
     }
@@ -413,11 +416,7 @@ fn cmd_ev(db: &Db, file: &Path) -> Result<()> {
         println!("note: {n}");
     }
     let unit = if s.has_prices { "cost" } else { "currency used" };
-    let per_run: f64 = if s.has_prices {
-        r.used.iter().zip(&s.prices).map(|(u, p)| u * p).sum()
-    } else {
-        r.used.iter().sum()
-    };
+    let per_run = r.cost_per_run(&s);
     println!("expected {unit} per run: {per_run:.4}, steps {:.2}, fresh bases {:.3}", r.steps, 1.0 + r.restarts);
     for (end, p) in &r.ends {
         let name = s.describe_end(end);

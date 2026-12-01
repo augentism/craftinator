@@ -202,8 +202,12 @@ See `examples/flask-alt-aug.json` for the full file. Named conditions (`"defs"` 
 For each outcome, `sim` reports:
 - its frequency
 - the expected total spend per occurrence of that outcome (total spend across all runs divided by how many runs ended there)
-- cost percentiles and currency usage
-- a sample item
+- cost percentiles, the cheapest and costliest run, and currency usage
+- sample items (the UI keeps 24 per outcome to step through)
+- in the UI, how often each mod (and each tier) ended up on the finished items
+
+Set `"base_cost"` (chaos) to price the base item. It is charged for the first base and for
+each fresh base after an `@restart`, in both simulation and EV (UI: Item → Base cost).
 
 See `examples/`.
 

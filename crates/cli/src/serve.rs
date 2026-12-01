@@ -317,7 +317,10 @@ fn sim(db: &Db, body: &str) -> Result<Value> {
                 "currency_per_occurrence": cur(&|c| total_used[c.index()] as f64 / n),
                 "mean_steps": e.steps as f64 / n,
                 "mean_bases": 1.0 + e.restarts as f64 / n,
-                "sample": e.sample.as_ref().map(|it| item_block(db, &s.pool, it)),
+                "cost_min": e.cost_range().map(|r| r.0),
+                "cost_max": e.cost_range().map(|r| r.1),
+                "samples": e.samples.iter().map(|it| item_block(db, &s.pool, it)).collect::<Vec<_>>(),
+                "mods": mod_distribution(db, &s.pool, &e.mod_counts, e.count),
             })
         })
         .collect();
@@ -396,11 +399,7 @@ fn ev(db: &Db, body: &str) -> Result<Value> {
     let s = Strategy::compile(db, &r.strategy)?;
     let t0 = std::time::Instant::now();
     let rep = craft_engine::ev::analyze(&s)?;
-    let per_run: f64 = if s.has_prices {
-        rep.used.iter().zip(&s.prices).map(|(u, p)| u * p).sum()
-    } else {
-        rep.used.iter().sum()
-    };
+    let per_run = rep.cost_per_run(&s);
     let ends: Vec<Value> = rep
         .ends
         .iter()
@@ -465,4 +464,64 @@ fn guarded(f: impl FnOnce() -> Result<Value>) -> Result<Value> {
             Err(anyhow!("internal error (please report): {msg}"))
         }
     }
+}
+
+/// How often each mod type appears on the finished items of one outcome, with a
+/// per-tier breakdown, most common first (like Craft of Exile's distribution tables).
+fn mod_distribution(db: &Db, pool: &Pool, counts: &[u64], items: u64) -> Value {
+    let items = items.max(1) as f64;
+    /// (affix, best-tier text, total, [(tier, count)]) for one mod type.
+    type Row = (Affix, String, u64, Vec<(u8, u64)>);
+    let mut by_type: std::collections::BTreeMap<(String, String), Row> = std::collections::BTreeMap::new();
+    for (i, &n) in counts.iter().enumerate() {
+        if n == 0 {
+            continue;
+        }
+        let pm = &pool.mods[i];
+        let d = &db.mods[pm.def as usize];
+        let key = (pm.affix.to_string(), db.types.name(d.mod_type).to_string());
+        let e = by_type.entry(key).or_insert((pm.affix, String::new(), 0, Vec::new()));
+        e.2 += n;
+        e.3.push((pm.tier, n));
+        if e.1.is_empty() || e.3.iter().all(|&(t, _)| t >= pm.tier) {
+            e.1 = plain_text(&d.text);
+        }
+    }
+    let mut rows: Vec<Value> = by_type
+        .into_iter()
+        .map(|((_, ty), (affix, text, total, mut tiers))| {
+            tiers.sort_by_key(|t| t.0);
+            json!({
+                "type": ty,
+                "affix": affix,
+                "text": text,
+                "pct": 100.0 * total as f64 / items,
+                "tiers": tiers.iter().map(|&(t, n)| json!({ "tier": t, "pct": 100.0 * n as f64 / items })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    rows.sort_by(|a, b| b["pct"].as_f64().unwrap_or(0.0).total_cmp(&a["pct"].as_f64().unwrap_or(0.0)));
+    Value::Array(rows)
+}
+
+/// Mod text without RePoE's `[Id|Shown]` / `[Shown]` link markup, on one line.
+fn plain_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('[') {
+        out.push_str(&rest[..i]);
+        match rest[i..].find(']') {
+            Some(j) => {
+                let inner = &rest[i + 1..i + j];
+                out.push_str(inner.rsplit('|').next().unwrap_or(inner));
+                rest = &rest[i + j + 1..];
+            }
+            None => {
+                out.push_str(&rest[i..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out.replace('\n', " / ")
 }

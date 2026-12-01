@@ -142,6 +142,9 @@ pub struct StrategyFile {
     pub start: String,
     #[serde(default = "default_max_steps")]
     pub max_steps: u32,
+    /// Price of one base item (chaos), charged for the first base and every `@restart`.
+    #[serde(default)]
+    pub base_cost: f64,
     pub states: BTreeMap<String, StateSpec>,
     /// Editor metadata (node positions etc.), ignored by the engine.
     #[serde(default)]
@@ -211,6 +214,8 @@ pub struct Strategy {
     pub start_item: Item,
     pub prices: [f64; N_ACTIONS],
     pub has_prices: bool,
+    /// Price of one base item, charged once per base used.
+    pub base_cost: f64,
     pub outcomes: Vec<String>,
     pub state_names: Vec<String>,
     pub warnings: Vec<String>,
@@ -306,7 +311,8 @@ impl Strategy {
             pool,
             start_item,
             prices,
-            has_prices: !f.prices.is_empty(),
+            has_prices: !f.prices.is_empty() || f.base_cost > 0.0,
+            base_cost: f.base_cost.max(0.0),
             outcomes,
             start: {
                 if f.start.is_empty() {
@@ -413,12 +419,14 @@ impl Strategy {
         }
     }
 
-    /// Cost of a run: priced currency if prices were given, else the item count.
-    pub fn cost(&self, used: &[u32; N_ACTIONS]) -> f64 {
+    /// Cost of a run: priced currency plus the bases it used (if prices were
+    /// given), else the number of currency items used.
+    pub fn cost(&self, r: &RunResult) -> f64 {
         if self.has_prices {
-            used.iter().zip(&self.prices).map(|(&n, &p)| n as f64 * p).sum()
+            let spent: f64 = r.used.iter().zip(&self.prices).map(|(&n, &p)| n as f64 * p).sum();
+            spent + self.base_cost * (1 + r.restarts) as f64
         } else {
-            used.iter().map(|&n| n as f64).sum()
+            r.used.iter().map(|&n| n as f64).sum()
         }
     }
 
