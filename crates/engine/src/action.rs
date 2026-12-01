@@ -22,7 +22,6 @@ use crate::item::{roll_mod, Item, Rarity};
 use crate::pool::Pool;
 use crate::rng::Rng;
 use serde::Deserialize;
-use std::collections::HashSet;
 use std::fmt;
 use std::str::FromStr;
 
@@ -497,8 +496,14 @@ pub fn apply(a: Action, pool: &Pool, item: &mut Item, rng: &mut Rng) -> ApplyRes
         Harvest::MoreLikely | Harvest::LessLikely => {
             let mult = if h == Harvest::MoreLikely { 10.0 } else { 0.1 };
             // "Same mod type" = same RePoE `type`, i.e. any tier of a mod the item had.
-            let old_types: HashSet<u32> =
-                item.mods().iter().filter(|m| !m.fractured).map(|m| pool.mods[m.pm as usize].mod_type).collect();
+            // (A fixed array, not a set: this runs on every step.)
+            let mut old = [u32::MAX; crate::item::MAX_MODS];
+            let mut n_old = 0;
+            for m in item.mods().iter().filter(|m| !m.fractured) {
+                old[n_old] = pool.mods[m.pm as usize].mod_type;
+                n_old += 1;
+            }
+            let old_types = &old[..n_old];
             let type_of = |i: usize| pool.mods[i].mod_type;
             // A normal rare reroll (random mod count), with old mod types re-weighted
             // (Craft of Exile beta; the classic simulator kept the old mod count).
@@ -521,12 +526,13 @@ pub fn apply(a: Action, pool: &Pool, item: &mut Item, rng: &mut Rng) -> ApplyRes
             *item = it;
         }
         Harvest::Resist(from, to) => {
+            let from_ty = pool.type_id(from.mod_type());
             // Candidates: non-fractured mods of the source element whose converted
             // mod wouldn't conflict with the item's other mods (Craft of Exile beta).
             let cands: Vec<(usize, u16)> = (0..item.len())
                 .filter_map(|k| {
                     let m = item.mods()[k];
-                    if m.fractured || pool.mod_type_name(m.pm) != from.mod_type() {
+                    if m.fractured || Some(pool.mods[m.pm as usize].mod_type) != from_ty {
                         return None;
                     }
                     let target = resist_target(pool, m.pm, to)?;
@@ -586,8 +592,9 @@ pub fn apply(a: Action, pool: &Pool, item: &mut Item, rng: &mut Rng) -> ApplyRes
 /// same tier (or the closest tier available), on the same affix side.
 pub fn resist_target(pool: &Pool, pm: u16, to: Element) -> Option<u16> {
     let old = &pool.mods[pm as usize];
-    (0..pool.mods.len())
-        .filter(|&i| pool.mods[i].rollable && pool.mod_type_name(i as u16) == to.mod_type() && pool.mods[i].affix == old.affix)
+    let to_ty = pool.type_id(to.mod_type())?;
+    (0..pool.n_rollable)
+        .filter(|&i| pool.mods[i].mod_type == to_ty && pool.mods[i].affix == old.affix)
         .min_by_key(|&i| (pool.mods[i].tier as i32 - old.tier as i32).abs() * 2 + (pool.mods[i].tier < old.tier) as i32)
         .map(|i| i as u16)
 }
@@ -737,6 +744,7 @@ fn fossil_apply(pool: &Pool, item: &mut Item, rng: &mut Rng, k: u8) -> ApplyResu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     #[test]
     fn index_roundtrip_and_names_unique() {

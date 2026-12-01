@@ -405,7 +405,9 @@ Mod counts copy Craft of Exile's simulator (`affixNumberGeneration`). They live 
 These are Craft of Exile's values, not verified in game.
 
 `tools/coe-reference/` checks the engine against Craft of Exile's own simulator; see
-its README.
+its README. `crates/sim/tests/oracle.rs` pins the rates Craft of Exile reported for the
+`examples/coe-beta-*-export.json` crafts (cluster harvest, bench and meta-crafts, essences,
+fossils), so `cargo test` catches drift from it.
 
 Scouring an item that has fractured mods keeps its rarity.
 

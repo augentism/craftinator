@@ -1,7 +1,7 @@
 //! Basic PoE1 currency orbs.
 
 use crate::item::{reroll_values, roll_mod, Item, Rarity};
-use crate::pool::Pool;
+use crate::pool::{ModRun, Pool};
 use crate::rng::Rng;
 use craft_data::Affix;
 use serde::Deserialize;
@@ -277,9 +277,9 @@ fn dominate(pool: &Pool, item: &mut Item, rng: &mut Rng) -> ApplyResult {
     match pool.mods[m.pm as usize].upgrade {
         Some(up) => {
             item.remove_at(k, pool);
-            let mut rolled = roll_mod(pool, up, rng);
-            rolled.fractured = m.fractured;
-            item.push(pool, rolled);
+            // A fresh mod, as in Craft of Exile (removeModifier + addModifier): an upgraded
+            // fractured mod is no longer fractured.
+            item.push(pool, roll_mod(pool, up, rng));
         }
         None => reroll_values(pool, &mut item.mods_mut()[k], rng),
     }
@@ -304,44 +304,62 @@ fn fill_to(pool: &Pool, item: &mut Item, rng: &mut Rng, dist: &[(u8, u32)]) {
     }
 }
 
+/// Whether the mods of `run` can be added to `item`: side open, no mod group taken, not
+/// blocked by a meta-craft. The same for every mod of a run (see `pool::ModRun`).
+#[inline]
+fn run_ok(pool: &Pool, item: &Item, run: &ModRun, open_p: bool, open_s: bool) -> bool {
+    let pm = &pool.mods[run.start as usize];
+    let open = match pm.affix {
+        Affix::Prefix => open_p,
+        Affix::Suffix => open_s,
+    };
+    open && !pm.blocked_by(&item.groups) && !meta_blocks(pool, item, run.start as usize)
+}
+
 /// Add one random mod respecting affix caps, mod groups and current tag
 /// weights. Returns false when nothing can be added.
+///
+/// The hot path of every simulation: eligibility is checked once per run of equal mods,
+/// using precomputed run weights. Mods are still picked in pool order, so for a given RNG
+/// state the result is the same as checking every mod.
 pub fn add_random_mod(pool: &Pool, item: &mut Item, rng: &mut Rng) -> bool {
     let open_p = item.open_prefixes(pool) > 0;
     let open_s = item.open_suffixes(pool) > 0;
     if !open_p && !open_s {
         return false;
     }
-    let weights = pool.weights(item.mask);
-    let eligible = |i: usize| {
-        let w = weights[i];
-        if w == 0 {
-            return 0;
-        }
-        let pm = &pool.mods[i];
-        let open = match pm.affix {
-            Affix::Prefix => open_p,
-            Affix::Suffix => open_s,
-        };
-        if !open || pm.blocked_by(&item.groups) || meta_blocks(pool, item, i) {
-            0
-        } else {
-            w as u64
-        }
-    };
-    let total: u64 = (0..pool.n_rollable).map(eligible).sum();
+    let rw = pool.run_weights(item.mask);
+    let total: u64 = pool
+        .runs
+        .iter()
+        .zip(rw)
+        .filter(|(run, _)| run_ok(pool, item, run, open_p, open_s))
+        .map(|(_, &w)| w)
+        .sum();
     if total == 0 {
         return false;
     }
+    let weights = pool.weights(item.mask);
     let mut r = rng.below(total);
     let mut pick = 0;
-    for i in 0..pool.n_rollable {
-        let w = eligible(i);
-        if r < w {
-            pick = i;
-            break;
+    for (run, &w) in pool.runs.iter().zip(rw) {
+        if w == 0 || !run_ok(pool, item, run, open_p, open_s) {
+            continue;
         }
-        r -= w;
+        if r >= w {
+            r -= w;
+            continue;
+        }
+        let (a, b) = (run.start as usize, run.end as usize);
+        for (i, &wi) in (a..b).zip(&weights[a..b]) {
+            let wi = wi as u64;
+            if r < wi {
+                pick = i;
+                break;
+            }
+            r -= wi;
+        }
+        break;
     }
     let rm = roll_mod(pool, pick as u16, rng);
     item.push(pool, rm);
@@ -350,7 +368,7 @@ pub fn add_random_mod(pool: &Pool, item: &mut Item, rng: &mut Rng) -> bool {
 
 /// Like `add_random_mod`, but each eligible mod's weight is multiplied by
 /// `mult(pool mod index)`; a multiplier of 0 excludes the mod. Used by harvest
-/// crafts (forced types, "more common", "more/less likely", high tiers).
+/// crafts (forced types, "more common", "more/less likely", high tiers) and fossils.
 pub fn add_random_mod_weighted(pool: &Pool, item: &mut Item, rng: &mut Rng, mult: impl Fn(usize) -> f64) -> bool {
     let open_p = item.open_prefixes(pool) > 0;
     let open_s = item.open_suffixes(pool) > 0;
@@ -358,39 +376,43 @@ pub fn add_random_mod_weighted(pool: &Pool, item: &mut Item, rng: &mut Rng, mult
         return false;
     }
     let weights = pool.weights(item.mask);
-    let eligible = |i: usize| -> f64 {
-        let w = weights[i];
-        if w == 0 {
-            return 0.0;
-        }
-        let pm = &pool.mods[i];
-        let open = match pm.affix {
-            Affix::Prefix => open_p,
-            Affix::Suffix => open_s,
-        };
-        if !open || pm.blocked_by(&item.groups) || meta_blocks(pool, item, i) {
-            0.0
-        } else {
-            w as f64 * mult(i)
+    let rw = pool.run_weights(item.mask);
+    // Per-mod weights (they differ by `mult`), but ineligible runs are skipped whole.
+    let each = |f: &mut dyn FnMut(usize, f64) -> bool| {
+        for (run, &w) in pool.runs.iter().zip(rw) {
+            if w == 0 || !run_ok(pool, item, run, open_p, open_s) {
+                continue;
+            }
+            let (a, b) = (run.start as usize, run.end as usize);
+            for (i, &wi) in (a..b).zip(&weights[a..b]) {
+                if wi == 0 {
+                    continue;
+                }
+                let x = wi as f64 * mult(i);
+                if x > 0.0 && f(i, x) {
+                    return;
+                }
+            }
         }
     };
-    let total: f64 = (0..pool.n_rollable).map(eligible).sum();
+    let mut total = 0.0;
+    each(&mut |_, x| {
+        total += x;
+        false
+    });
     if total <= 0.0 {
         return false;
     }
     let mut r = rng.unit() * total;
     let mut pick = None;
-    for i in 0..pool.n_rollable {
-        let w = eligible(i);
-        if w <= 0.0 {
-            continue;
-        }
+    each(&mut |i, x| {
         pick = Some(i);
-        if r < w {
-            break;
+        if r < x {
+            return true;
         }
-        r -= w;
-    }
+        r -= x;
+        false
+    });
     let Some(pick) = pick else { return false };
     let rm = roll_mod(pool, pick as u16, rng);
     item.push(pool, rm);

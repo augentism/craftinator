@@ -109,6 +109,9 @@ pub struct Pool {
     pub mods: Vec<PoolMod>,
     /// Flattened `[mask][mod]` weight table.
     weights: Vec<u32>,
+    /// Rollable mods grouped for fast picking, and `[mask][run]` total weights.
+    pub runs: Vec<ModRun>,
+    run_weights: Vec<u64>,
     /// Pool-local group id -> `Db::groups` id.
     pub group_ids: Vec<u32>,
     by_def: HashMap<u32, u16>,
@@ -128,6 +131,7 @@ pub struct Pool {
     pub enchant: Option<String>,
     /// Names of the mod types present (for crafts that target a type by name).
     type_names: HashMap<u32, String>,
+    type_ids: HashMap<String, u32>,
     /// Bench crafts available on this base: (pool mod, cost as (currency name, amount)).
     pub bench: Vec<(u16, Vec<(String, u32)>)>,
     /// Cost of removing crafted mods, if the bench can do it on this base.
@@ -386,7 +390,7 @@ impl Pool {
             }
             let mut stats = [StatRoll::default(); MAX_STATS];
             for (k, s) in m.stats.iter().enumerate() {
-                stats[k] = StatRoll { stat: s.stat, min: implicit.scale(s.min), max: implicit.scale(s.max) };
+                stats[k] = StatRoll { stat: s.stat, min: implicit.scale(s.min, m.affix), max: implicit.scale(s.max, m.affix) };
             }
             let mut adds = 0u16;
             for t in &m.adds_tags {
@@ -433,6 +437,29 @@ impl Pool {
                 weights[mask * n + j] = w;
             }
         }
+        // Runs of consecutive rollable mods sharing everything eligibility depends on
+        // (affix, mod groups, harvest tags), with each run's total weight per tag mask:
+        // mod rolls check each run once instead of each mod (see `currency::add_random_mod`).
+        let mut runs: Vec<ModRun> = Vec::new();
+        for j in 0..n_rollable {
+            let same = runs.last().is_some_and(|r| {
+                let a = &mods[r.start as usize];
+                let b = &mods[j];
+                a.affix == b.affix && a.groups() == b.groups() && a.htags == b.htags
+            });
+            if same {
+                runs.last_mut().unwrap().end = j as u16 + 1;
+            } else {
+                runs.push(ModRun { start: j as u16, end: j as u16 + 1 });
+            }
+        }
+        let mut run_weights = vec![0u64; n_masks * runs.len()];
+        for mask in 0..n_masks {
+            for (k, r) in runs.iter().enumerate() {
+                run_weights[mask * runs.len() + k] =
+                    (r.start..r.end).map(|j| weights[mask * n + j as usize] as u64).sum();
+            }
+        }
         let by_def: HashMap<u32, u16> = mods.iter().enumerate().map(|(j, pm)| (pm.def, j as u16)).collect();
         // Orb of Dominance upgrade targets: elevated version of a T1, else the next tier up
         // that can roll here (Craft of Exile: next mod of the group in the item's mod pool).
@@ -476,6 +503,8 @@ impl Pool {
             dyn_tags,
             mods,
             weights,
+            runs,
+            run_weights,
             group_ids,
             by_def,
             max_prefix: max_p,
@@ -486,6 +515,7 @@ impl Pool {
             is_jewel,
             rare_dist,
             enchant: enchant_id,
+            type_ids: type_names_map.iter().map(|(&id, name)| (name.clone(), id)).collect(),
             type_names: type_names_map,
             bench,
             bench_slots: Vec::new(),
@@ -509,7 +539,20 @@ impl Pool {
         &self.weights[s..s + n]
     }
 
+    /// Total weight of each run in `runs` given the item's dynamic-tag mask.
+    #[inline]
+    pub fn run_weights(&self, mask: u16) -> &[u64] {
+        let n = self.runs.len();
+        let s = mask as usize * n;
+        &self.run_weights[s..s + n]
+    }
+
     /// RePoE type name of a pool mod (e.g. "FireResistance").
+    /// The `Db::types` id of a RePoE type name present in this pool (e.g. "FireResistance").
+    pub fn type_id(&self, name: &str) -> Option<u32> {
+        self.type_ids.get(name).copied()
+    }
+
     pub fn mod_type_name(&self, pm: u16) -> &str {
         self.type_names.get(&self.mods[pm as usize].mod_type).map_or("", |s| s.as_str())
     }
@@ -584,6 +627,10 @@ pub struct BaseImplicit {
     pub suffixes: i32,
     /// Percent increase of explicit mod values.
     pub magnitude: i32,
+    /// Extra percent increase for prefixes / suffixes only (Heist bases, e.g. Cogwork Ring:
+    /// "25% increased Suffix Modifier magnitudes").
+    pub prefix_magnitude: i32,
+    pub suffix_magnitude: i32,
 }
 
 impl BaseImplicit {
@@ -594,18 +641,33 @@ impl BaseImplicit {
                 "local_maximum_prefixes_allowed_+" => b.prefixes += v,
                 "local_maximum_suffixes_allowed_+" => b.suffixes += v,
                 "local_explicit_mod_effect_+%" => b.magnitude += v,
+                "local_prefix_mod_effect_+%" => b.prefix_magnitude += v,
+                "local_suffix_mod_effect_+%" => b.suffix_magnitude += v,
                 _ => {}
             }
         }
         b
     }
 
-    /// An explicit mod value after the magnitude increase (rounded toward zero).
-    pub fn scale(self, v: i32) -> i32 {
-        if self.magnitude == 0 {
+    /// An explicit mod value after the magnitude increases for its side (rounded toward zero).
+    pub fn scale(self, v: i32, affix: Affix) -> i32 {
+        let side = match affix {
+            Affix::Prefix => self.prefix_magnitude,
+            Affix::Suffix => self.suffix_magnitude,
+        };
+        let pct = self.magnitude + side;
+        if pct == 0 {
             v
         } else {
-            (v as i64 * (100 + self.magnitude) as i64 / 100) as i32
+            (v as i64 * (100 + pct) as i64 / 100) as i32
         }
     }
+}
+
+/// Consecutive rollable mods (`mods[start..end]`) that are equally eligible for any item:
+/// same affix, mod groups and harvest tags.
+#[derive(Clone, Copy, Debug)]
+pub struct ModRun {
+    pub start: u16,
+    pub end: u16,
 }

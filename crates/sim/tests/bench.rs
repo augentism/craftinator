@@ -355,7 +355,164 @@ fn base_implicits_change_affix_limits_and_magnitudes() {
     let life = p.lookup(&db, "IncreasedLife7").unwrap();
     let s = p.mods[life as usize].stats()[0];
     assert_eq!((s.min, s.max), (200, 228), "+(100-114) life doubled");
+    // Cogwork Ring: -1 prefix, +1 suffix, 25% increased suffix magnitudes (Craft of
+    // Exile: rare 2/4, magic 0/2).
+    let c = pool("Cogwork Ring");
+    assert_eq!((c.max_prefix, c.max_suffix, c.magic_max_prefix, c.magic_max_suffix), (2, 4, 0, 2));
+    let fire = c.mods[c.lookup(&db, "FireResist8").unwrap() as usize].stats()[0];
+    assert_eq!((fire.min, fire.max), (57, 60), "suffix +(46-48) scaled by 25%");
+    let life = c.mods[c.lookup(&db, "IncreasedLife7").unwrap() as usize].stats()[0];
+    assert_eq!((life.min, life.max), (100, 114), "prefixes unchanged");
     // A normal amulet is unchanged.
     let a = pool("Onyx Amulet");
     assert_eq!((a.max_prefix, a.max_suffix, a.magic_max_prefix, a.magic_max_suffix), (3, 3, 1, 1));
+}
+
+/// The pre-optimisation mod pick (scan every rollable mod), as a reference.
+fn reference_pick(pool: &craft_engine::pool::Pool, item: &Item, rng: &mut Rng, mult: &dyn Fn(usize) -> f64) -> Option<usize> {
+    let open_p = item.open_prefixes(pool) > 0;
+    let open_s = item.open_suffixes(pool) > 0;
+    if !open_p && !open_s {
+        return None;
+    }
+    let weights = pool.weights(item.mask);
+    let eligible = |i: usize| -> f64 {
+        let w = weights[i];
+        let pm = &pool.mods[i];
+        let open = if pm.affix == Affix::Prefix { open_p } else { open_s };
+        if w == 0 || !open || pm.blocked_by(&item.groups) || craft_engine::currency::meta_blocks(pool, item, i) {
+            0.0
+        } else {
+            w as f64 * mult(i)
+        }
+    };
+    let total: f64 = (0..pool.n_rollable).map(eligible).sum();
+    if total <= 0.0 {
+        return None;
+    }
+    let mut r = rng.unit() * total;
+    let mut pick = None;
+    for i in 0..pool.n_rollable {
+        let w = eligible(i);
+        if w <= 0.0 {
+            continue;
+        }
+        pick = Some(i);
+        if r < w {
+            break;
+        }
+        r -= w;
+    }
+    pick
+}
+
+#[test]
+fn grouped_mod_picks_match_the_per_mod_scan() {
+    let Some(db) = db() else { return };
+    for base in ["Two-Stone Ring", "Archdemon Crown", "Vaal Regalia"] {
+        let s = Strategy::from_json(
+            &db,
+            &format!(r#"{{"item":{{"base":"{base}","ilvl":86}},"start":"a","states":{{"a":{{"do":["alchemy"],"transitions":[{{"goto":"a"}}]}}}}}}"#),
+        )
+        .unwrap();
+        let pool = &s.pool;
+        let mut gen = Rng::seed(42);
+        for _ in 0..3000 {
+            // A random partial item: alchemy, then maybe annul a couple of mods.
+            let mut it = s.start_item;
+            action::apply(Currency::Alchemy.into(), pool, &mut it, &mut gen).unwrap();
+            for _ in 0..gen.below(3) {
+                let _ = action::apply(Currency::Annulment.into(), pool, &mut it, &mut gen);
+            }
+            // Integer picks: same RNG state, same mod.
+            let seed = gen.next_u64();
+            let mut a = it;
+            let got = craft_engine::currency::add_random_mod(pool, &mut a, &mut Rng::seed(seed));
+            let want_total: u64 = (0..pool.n_rollable)
+                .map(|i| {
+                    let pm = &pool.mods[i];
+                    let open = if pm.affix == Affix::Prefix { it.open_prefixes(pool) > 0 } else { it.open_suffixes(pool) > 0 };
+                    let ok = open && !pm.blocked_by(&it.groups) && !craft_engine::currency::meta_blocks(pool, &it, i);
+                    if ok { pool.weights(it.mask)[i] as u64 } else { 0 }
+                })
+                .sum();
+            assert_eq!(got, want_total > 0, "{base}: add_random_mod success");
+            if got {
+                let mut rr = Rng::seed(seed);
+                let mut r = rr.below(want_total);
+                let want = (0..pool.n_rollable)
+                    .find(|&i| {
+                        let pm = &pool.mods[i];
+                        let open = if pm.affix == Affix::Prefix { it.open_prefixes(pool) > 0 } else { it.open_suffixes(pool) > 0 };
+                        let ok = open && !pm.blocked_by(&it.groups) && !craft_engine::currency::meta_blocks(pool, &it, i);
+                        let w = if ok { pool.weights(it.mask)[i] as u64 } else { 0 };
+                        if r < w {
+                            return true;
+                        }
+                        r -= w;
+                        false
+                    })
+                    .unwrap();
+                assert_eq!(a.mods().last().unwrap().pm as usize, want, "{base}: add_random_mod pick");
+            }
+            // Weighted picks (harvest-style multipliers).
+            let mult = |i: usize| if pool.mods[i].htags & HarvestType::Life.bit() != 0 { 10.0 } else { 1.0 };
+            let mut b = it;
+            let got = craft_engine::currency::add_random_mod_weighted(pool, &mut b, &mut Rng::seed(seed), mult);
+            let want = reference_pick(pool, &it, &mut Rng::seed(seed), &mult);
+            assert_eq!(got.then(|| b.mods().last().unwrap().pm as usize), want, "{base}: weighted pick");
+        }
+    }
+}
+
+/// Alchemy once; if `cond` holds the run succeeds, otherwise it loops to the step limit.
+fn step_limit_strategy(db: &Db, cond: &str) -> Strategy {
+    let json = format!(
+        r#"{{"item":{{"base":"Two-Stone Ring","ilvl":84}},"start":"a","max_steps":30,"states":{{
+            "a":{{"do":["alchemy"],"transitions":[{{"if":{cond},"goto":"done"}},{{"goto":"trap"}}]}},
+            "trap":{{"transitions":[{{"goto":"trap"}}]}},"done":{{"outcome":"ok"}}}}}}"#
+    );
+    Strategy::from_json(db, &json).unwrap()
+}
+
+#[test]
+fn auto_stop_only_when_most_runs_hit_the_step_limit() {
+    let Some(db) = db() else { return };
+    // ~33% of runs hit the step limit: never stopped early.
+    let s = step_limit_strategy(&db, r#"{"open_affixes":{"min":2}}"#);
+    let ctl = craft_sim::Control::default();
+    let r = craft_sim::simulate_with(&s, 60_000, 1, &ctl, true);
+    assert_eq!(r.runs, 60_000, "stopped: {:?}", r.stopped);
+    let lim = r.ends.get(&craft_engine::strategy::RunEnd::StepLimit).map_or(0, |e| e.count);
+    assert!((0.28..0.38).contains(&(lim as f64 / 60_000.0)), "{lim}");
+    // ~64%: stopped early, after a few hundred runs, with the reason.
+    let s = step_limit_strategy(&db, r#"{"open_suffixes":{"min":1}}"#);
+    let ctl = craft_sim::Control::default();
+    let r = craft_sim::simulate_with(&s, 60_000, 1, &ctl, true);
+    assert!(r.runs < 10_000, "ran {} runs", r.runs);
+    assert!(r.stopped.as_deref().is_some_and(|w| w.contains("hit the step limit")), "{:?}", r.stopped);
+}
+
+#[test]
+fn dominance_upgrade_of_a_fractured_mod_is_a_fresh_mod() {
+    let Some(db) = db() else { return };
+    // Craft of Exile's dominance removes the mod and adds the upgrade: not fractured.
+    let json = r#"{"item":{"base":"Archdemon Crown","ilvl":84,"influences":["shaper"],"rarity":"rare","mods":[
+        {"id":"IncreasedChillEffectSupportedUber1","fractured":true},
+        {"id":"SocketedSpellCriticalStrikeChanceUber1_"}]},
+        "start":"a","states":{"a":{"do":["dominance"],"transitions":[{"goto":"a"}]}}}"#;
+    let s = Strategy::from_json(&db, json).unwrap();
+    let mut rng = Rng::seed(12);
+    let mut upgraded_hypo = 0;
+    for _ in 0..2000 {
+        let mut it = s.start_item;
+        action::apply(Currency::Dominance.into(), &s.pool, &mut it, &mut rng).unwrap();
+        for m in it.mods() {
+            if s.pool.def(&db, m.pm).id == "IncreasedChillEffectSupportedUber2" {
+                upgraded_hypo += 1;
+                assert!(!m.fractured, "upgraded mod stayed fractured");
+            }
+        }
+    }
+    assert!(upgraded_hypo > 800, "{upgraded_hypo}");
 }

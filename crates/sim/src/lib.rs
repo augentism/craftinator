@@ -1,8 +1,9 @@
 //! Parallel Monte Carlo runner (rayon).
 //!
-//! Runs are split into fixed-size chunks, and each chunk seeds its own RNG
-//! from `(seed, chunk index)`. Results for a given seed are therefore
-//! identical regardless of thread count.
+//! Runs are split into chunks whose size depends only on the run count. Each chunk
+//! seeds its own RNG from `(seed, chunk index)`, and chunk results are merged in
+//! order, so results for a given seed (sample items included) are identical
+//! regardless of thread count.
 
 use craft_engine::cond::CCond;
 use craft_engine::action::{Action, N_ACTIONS};
@@ -177,17 +178,21 @@ impl SimReport {
 pub struct Control {
     /// Set to stop early; the report then covers the runs finished so far.
     pub cancel: AtomicBool,
-    /// Runs finished so far.
+    /// Runs finished so far (reported in batches, so it trails a little).
     pub done: AtomicU64,
     /// Of those, runs that hit the strategy's `max_steps`.
     pub step_limited: AtomicU64,
     /// Why the simulation stopped early (set by `simulate_with`).
     pub stopped: Mutex<Option<String>>,
+    /// (done, step-limited) as reported together, so the pair is always consistent.
+    tally: Mutex<(u64, u64)>,
 }
 
-/// Stop on our own once this many runs are in and most of them hit the step limit:
-/// the rest would almost all run to `max_steps` too.
-const STEP_LIMIT_CHECK_AFTER: u64 = 200;
+/// Auto-stop looks at no fewer runs than this.
+const STEP_LIMIT_MIN_RUNS: u64 = 200;
+/// Workers report progress after this many runs or this many steps, whichever comes first.
+const REPORT_RUNS: u64 = 64;
+const REPORT_STEPS: u64 = 20_000;
 
 impl Control {
     fn stop(&self, why: String) {
@@ -197,6 +202,30 @@ impl Control {
         }
         self.cancel.store(true, Ordering::Relaxed);
     }
+
+    /// Add a worker's batch; returns the new (done, step-limited) totals.
+    fn report(&self, runs: u64, limited: u64) -> (u64, u64) {
+        let mut t = self.tally.lock().unwrap_or_else(|e| e.into_inner());
+        t.0 += runs;
+        t.1 += limited;
+        self.done.store(t.0, Ordering::Relaxed);
+        self.step_limited.store(t.1, Ordering::Relaxed);
+        *t
+    }
+}
+
+/// Whether "most runs hit the step limit" is clear from `lim` of `done` runs: the share is
+/// above one half by three standard errors (so a strategy at 45% doesn't trip it by chance)
+/// after at least `STEP_LIMIT_MIN_RUNS` runs. A strategy where every run is step-limited
+/// stops right at the minimum.
+fn mostly_step_limited(done: u64, lim: u64) -> bool {
+    done >= STEP_LIMIT_MIN_RUNS && lim as f64 / done as f64 > 0.5 + 1.5 / (done as f64).sqrt()
+}
+
+/// Runs per chunk. It depends only on `runs`, so a seed gives the same results on any
+/// number of threads, and gives about a thousand chunks so every core stays busy.
+fn chunk_size(runs: u64) -> u64 {
+    (runs / 1024).max(16)
 }
 
 pub fn simulate(s: &Strategy, runs: u64, seed: u64) -> SimReport {
@@ -204,53 +233,59 @@ pub fn simulate(s: &Strategy, runs: u64, seed: u64) -> SimReport {
 }
 
 /// `simulate`, cancellable through `ctl`. With `auto_stop`, it also stops by itself when
-/// most runs end at the step limit. The report covers the runs actually finished.
+/// most runs end at the step limit. The report covers the runs actually finished; chunks
+/// are merged in order, so a seed gives identical results (samples included) on any
+/// number of threads.
 pub fn simulate_with(s: &Strategy, runs: u64, seed: u64, ctl: &Control, auto_stop: bool) -> SimReport {
     let t0 = Instant::now();
     let keep = runs <= MAX_STORED_COSTS;
-    let n_chunks = runs.div_ceil(CHUNK);
-    let mut acc = (0..n_chunks)
+    let chunk = chunk_size(runs);
+    let n_chunks = runs.div_ceil(chunk);
+    let accs: Vec<Acc> = (0..n_chunks)
         .into_par_iter()
-        .fold(Acc::default, |mut acc, c| {
+        .map(|c| {
+            let mut acc = Acc { ends: BTreeMap::new(), edges: vec![0; s.n_edges()] };
             let mut rng = chunk_rng(seed, c);
-            let n = CHUNK.min(runs - c * CHUNK);
-            // Progress goes to the shared counter in batches: 32 threads bumping one atomic
-            // after every short run costs real time.
-            let mut unreported = 0u64;
+            let n = chunk.min(runs - c * chunk);
+            let (mut un_runs, mut un_lim, mut un_steps) = (0u64, 0u64, 0u64);
+            let flush = |un_runs: &mut u64, un_lim: &mut u64, un_steps: &mut u64| {
+                if *un_runs == 0 {
+                    return;
+                }
+                let (done, lim) = ctl.report(*un_runs, *un_lim);
+                (*un_runs, *un_lim, *un_steps) = (0, 0, 0);
+                if auto_stop && mostly_step_limited(done, lim) {
+                    ctl.stop(format!(
+                        "stopped early: {lim} of the first {done} runs hit the step limit ({} steps) without \
+                         reaching an outcome. Check the routes, or raise max steps if the target is just rare",
+                        s.max_steps()
+                    ));
+                }
+            };
             for _ in 0..n {
                 // Only written when stopping, so reading it every run is cheap.
                 if ctl.cancel.load(Ordering::Relaxed) {
                     break;
                 }
-                if unreported >= 64 {
-                    ctl.done.fetch_add(unreported, Ordering::Relaxed);
-                    unreported = 0;
-                }
-                if acc.edges.is_empty() {
-                    acc.edges = vec![0; s.n_edges()];
-                }
                 let r = s.run_counted(&mut rng, Some(&mut acc.edges));
                 let cost = s.cost(&r);
-                let limited = r.end == RunEnd::StepLimit;
+                un_runs += 1;
+                un_steps += r.steps as u64;
+                un_lim += (r.end == RunEnd::StepLimit) as u64;
                 acc.ends.entry(r.end).or_insert_with(|| EndStats::new(s.pool.mods.len())).add(&r, cost, keep);
-                unreported += 1;
-                if limited {
-                    let done = ctl.done.fetch_add(unreported, Ordering::Relaxed) + unreported;
-                    unreported = 0;
-                    let lim = ctl.step_limited.fetch_add(1, Ordering::Relaxed) + 1;
-                    if auto_stop && done >= STEP_LIMIT_CHECK_AFTER && lim * 2 > done {
-                        ctl.stop(format!(
-                            "stopped early: {lim} of the first {done} runs hit the step limit ({} steps) without \
-                             reaching an outcome. Check the routes, or raise max steps if the target is just rare",
-                            s.max_steps()
-                        ));
-                    }
+                if un_runs >= REPORT_RUNS || un_steps >= REPORT_STEPS {
+                    flush(&mut un_runs, &mut un_lim, &mut un_steps);
                 }
             }
-            ctl.done.fetch_add(unreported, Ordering::Relaxed);
+            flush(&mut un_runs, &mut un_lim, &mut un_steps);
             acc
         })
-        .reduce(Acc::default, Acc::merge);
+        .collect();
+    // Merge in chunk order: sample items and float sums don't depend on scheduling.
+    let mut acc = Acc::default();
+    for a in accs {
+        acc = acc.merge(a);
+    }
     for e in acc.ends.values_mut() {
         e.costs.par_sort_unstable_by(|a, b| a.total_cmp(b));
     }
@@ -285,4 +320,25 @@ pub fn estimate_action(pool: &Pool, item: &Item, cur: Currency, cond: &CCond, tr
         })
         .sum();
     (hits, trials)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_stop_rule() {
+        for n in (STEP_LIMIT_MIN_RUNS..200_000).step_by(97) {
+            // At or below half the runs: never.
+            assert!(!mostly_step_limited(n, n * 45 / 100), "45% at {n}");
+            assert!(!mostly_step_limited(n, n / 2), "50% at {n}");
+            // Clearly most: yes, from the minimum on.
+            assert!(mostly_step_limited(n, n * 65 / 100), "65% at {n}");
+            assert!(mostly_step_limited(n, n), "100% at {n}");
+        }
+        assert!(!mostly_step_limited(STEP_LIMIT_MIN_RUNS - 1, STEP_LIMIT_MIN_RUNS - 1));
+        // Chunk size depends only on the run count.
+        assert_eq!(chunk_size(1_000), 16);
+        assert_eq!(chunk_size(1_024_000), 1000);
+    }
 }
