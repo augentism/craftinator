@@ -84,7 +84,6 @@ impl PoolMod {
     pub fn stat_slot(&self, stat: u32) -> Option<usize> {
         self.stats().iter().position(|s| s.stat == stat)
     }
-    #[inline]
     /// Only essences add this mod on this item (not a bench mod, not on the natural tier ladder).
     #[inline]
     pub fn essence_only(&self) -> bool {
