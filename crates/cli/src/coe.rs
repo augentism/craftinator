@@ -518,7 +518,7 @@ pub fn is_v2(v: &Value) -> bool {
 }
 
 /// Map a legacy action path to our action name.
-fn v2_action(step: usize, a: &Value, advanced: &Value, notes: &mut Vec<String>) -> Result<Option<String>> {
+fn v2_action(db: &Db, step: usize, a: &Value, advanced: &Value, notes: &mut Vec<String>) -> Result<Option<String>> {
     if a.is_null() {
         return Ok(None);
     }
@@ -529,7 +529,7 @@ fn v2_action(step: usize, a: &Value, advanced: &Value, notes: &mut Vec<String>) 
     let ids: Vec<u64> = arr[1..].iter().filter_map(|x| x.as_u64()).collect();
     let params: Vec<&Value> = arr[1..].iter().filter(|x| !x.is_u64()).collect();
     let tag = || params.first().and_then(|p| p.as_str()).map(str::to_lowercase);
-    let unsupported = || anyhow!("step {step}: Craft of Exile method {a} is not supported yet (basic currency, harvest and bench crafts only)");
+    let unsupported = || anyhow!("step {step}: Craft of Exile method {a} is not supported yet (basic currency, harvest, bench crafts, essences and fossils only)");
     let name = match ids.as_slice() {
         [2, 3] => "transmutation".to_string(),
         [2, 4] => "alteration".into(),
@@ -541,6 +541,29 @@ fn v2_action(step: usize, a: &Value, advanced: &Value, notes: &mut Vec<String>) 
         [2, 19] => "annulment".into(),
         [2, 20] => "scouring".into(),
         [2, 21] => "divine".into(),
+        // Essence: ["legacy", 55, "<type>", "<essence metadata id>"].
+        [55] => {
+            let key = params.get(1).and_then(|p| p.as_str()).ok_or_else(unsupported)?;
+            let e = db.essences.iter().find(|e| e.id == key).ok_or_else(|| anyhow!("step {step}: unknown essence {key}"))?;
+            return Ok(Some(format!("essence:{}", e.name)));
+        }
+        // Fossils: ["legacy", 56, ["<fossil metadata id>", ...]].
+        [56] => {
+            let keys: Vec<&str> = params
+                .first()
+                .and_then(|p| p.as_array())
+                .map(|v| v.iter().filter_map(|x| x.as_str()).collect())
+                .unwrap_or_default();
+            if keys.is_empty() {
+                bail!("step {step}: fossil step without fossils");
+            }
+            let mut names = Vec::new();
+            for k in keys {
+                let f = db.fossils.iter().find(|f| f.id == k).ok_or_else(|| anyhow!("step {step}: unknown fossil {k}"))?;
+                names.push(f.name.strip_suffix(" Fossil").unwrap_or(&f.name).to_string());
+            }
+            return Ok(Some(format!("fossil:{}", names.join("+"))));
+        }
         // Crafting bench: the craft is in `advanced.benchcraft` (exported with the mod's key).
         [101] => {
             let b = &advanced["benchcraft"];
@@ -739,7 +762,7 @@ pub fn import_v2(db: &Db, text: &str) -> Result<Imported> {
     for (k, s) in steps.iter().enumerate() {
         let step = k + 1;
         let me = name_of[&id_str(&s["id"]).unwrap_or_default()].clone();
-        let action = v2_action(step, &s["action"], &s["advanced"], &mut notes)?;
+        let action = v2_action(db, step, &s["action"], &s["advanced"], &mut notes)?;
 
         // Routes in priority order.
         let mut routes: Vec<(u64, String, Option<Value>, String)> = Vec::new(); // (priority, target, cond, label)

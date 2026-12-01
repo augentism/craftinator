@@ -153,6 +153,48 @@ breakdown). EV doesn't model the bench yet; use simulation.
 `coe-beta-noattack-export.json`) match Craft of Exile's own simulator within sampling noise
 (`tools/coe-reference/compare.mjs`).
 
+## Essences and fossils
+
+**Essences** go in `do` as `"essence:<Name>"`, e.g. `"essence:Screaming Essence of Greed"`. In the
+UI they're in **+ do**, grouped by tier, with the mod they add for the item's class. As in Craft of
+Exile's simulator:
+
+1. The essence works on any rarity and rerolls the item as a rare with the usual mod count.
+2. Its mod is always included, even when it's essence-only or above the item level.
+3. Fractured mods stay.
+4. It fails if the essence mod would conflict with a mod that stays.
+
+**Fossils** go in `do` as `"fossil:<A>+<B>"` (1 to 4 fossils, short or full names, any order),
+e.g. `"fossil:Frigid+Pristine"`. In the UI, pick **+ do → Choose fossils…**. As in Craft of
+Exile's simulator:
+
+1. The item is rerolled as a rare with the usual mod count.
+2. Each mod's weight is multiplied by the fossils' tag effects:
+   - Positive weights for the same tag add up across fossils, and a mod is multiplied by the sum
+     over its tags. For example, Serrated + Aetheric: an attack mod gets 10, then × 0.15 from
+     Aetheric's "fewer attack mods".
+   - Negative weights multiply.
+   - Tags are the game's mod tags (RePoE `implicit_tags`).
+3. Sanctified makes a tier's weight × (1 + (level − 40) / 100), so higher-level tiers are more
+   likely. Opulent also blocks mods without tags.
+
+Supported: Aberrant, Aetheric, Bound, Corroded, Deft, Dense, Frigid, Fundamental, Jagged, Lucent,
+Metallic, Opulent, Prismatic, Pristine, Sanctified, Scorched, Serrated, Shuddering. Not yet (they
+add mods, corrupt or fracture): Bloodstained, Faceted, Fractured, Gilded, Glyphic, Hollow,
+Tangled.
+
+**Shared rules and prices.**
+
+- Neither can be used on an item with a meta-craft (Craft of Exile's `no_metamods`).
+- Essences are priced from poe.ninja.
+- A fossil step is priced as its fossils plus the resonator (Primitive / Potent / Powerful /
+  Prime Chaotic Resonator for 1–4 fossils).
+- EV doesn't model them yet.
+
+Checked against Craft of Exile's simulator: `examples/coe-beta-essence-export.json`,
+`coe-beta-fossil-export.json` and `coe-beta-fossilmix-export.json`
+(Sanctified + Pristine + Aetheric + Serrated).
+
 ## Item spec
 
 ```json
@@ -264,7 +306,8 @@ no extra data: they reference RePoE base ids, mod groups and cluster enchant tag
 - Requirement groups combine as in Craft of Exile: `and` / `or` fold in order, `not` must not
   hold, and `matches: N` means N of the group.
 - Supported actions: basic currency, harvest (Reforge, Augment, resistance conversions,
-  more/less likely) and bench crafts (including meta-crafts and removing crafted mods).
+  more/less likely), bench crafts (including meta-crafts and removing crafted mods), essences
+  and fossils.
 - Routes that can never be taken (behind an earlier route that always matches) are listed in
   the import notes. Craft of Exile behaves the same way.
 

@@ -89,6 +89,11 @@ section h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; co
   padding: 0 2px 0 6px; border-radius: 4px; font-size: 12px; }
 .act.harvest { background: #1f3326; border-color: #3d6b48; color: #a8dcb2; }
 .act.bench { background: #2a2540; border-color: #5a4d8a; color: #c9bdf2; }
+.act.essence { background: #3a2330; border-color: #7a4560; color: #f0bcd4; }
+.act.fossil { background: #33301f; border-color: #6e6640; color: #e6dcaa; }
+.fossil-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; margin-top: 6px; }
+.fossil-grid label { display: flex; gap: 6px; align-items: flex-start; cursor: pointer; }
+.fossil-grid label.off { opacity: .45; cursor: not-allowed; }
 .act button { background: none; border: 0; padding: 0 3px; color: inherit; }
 .tr select.goto { max-width: 104px; }
 .tr .tools { flex-direction: column; margin-left: 0 !important; }
@@ -269,8 +274,12 @@ const ACTION_BY_NAME = new Map();
 /** Bench crafts ("bench:<ModId>") come from the current item's pool. */
 function benchCraft(name) { return (POOL && POOL.bench || []).find((b) => b.name === name) || null; }
 function isBench(name) { return name.startsWith("bench:") || name === "remove_crafted"; }
+function fossilList(name) { return name.slice(7).split("+").map((f) => f.trim()).filter(Boolean); }
+const RESONATORS = ["Primitive Chaotic Resonator", "Potent Chaotic Resonator", "Powerful Chaotic Resonator", "Prime Chaotic Resonator"];
 function actionLabel(name) {
   if (name.startsWith("bench:")) { const b = benchCraft(name); return b ? b.label : `Bench: ${name.slice(6)} (not on this item)`; }
+  if (name.startsWith("essence:")) return name.slice(8);
+  if (name.startsWith("fossil:")) return "Fossils: " + fossilList(name).join(" + ");
   const a = ACTION_BY_NAME.get(name); return a ? a.label : name;
 }
 function isHarvest(name) { const a = ACTION_BY_NAME.get(name); return !!(a && a.harvest); }
@@ -280,6 +289,8 @@ function actionOptions() {
   const add = (g, a) => { if (!groups.has(g)) groups.set(g, []); groups.get(g).push(a); };
   for (const a of ACTIONS) add(a.group, a);
   for (const b of (POOL && POOL.bench) || []) add(b.group, { name: b.name, label: b.text + benchCostText(b.cost) });
+  if (POOL && POOL.fossils && POOL.fossils.length) add("Fossils", { name: "__fossil__", label: "Choose fossils…" });
+  for (const e of (POOL && POOL.essences) || []) add(e.group, { name: e.name, label: `${e.label}: ${e.text}` });
   return [...groups].map(([g, as]) => h("optgroup", { label: g }, as.map((a) => h("option", { value: a.name }, a.label))));
 }
 function benchCostText(cost) { return cost && cost.length ? `  (${cost.map(([n, k]) => `${k} ${n}`).join(", ")})` : ""; }
@@ -448,6 +459,12 @@ const sig4 = (x) => +(+x).toPrecision(4);
 /** Market price of an action: poe.ninja, or a bench craft's currency cost. */
 function marketPrice(c) {
   if (isBench(c)) return benchCostPrice(benchCostOf(c));
+  if (c.startsWith("essence:")) return currencyByName(c.slice(8));
+  if (c.startsWith("fossil:")) {
+    const fs = fossilList(c);
+    const parts = [...fs.map((f) => currencyByName(`${f} Fossil`)), currencyByName(RESONATORS[fs.length - 1])];
+    return parts.every((p) => p) ? parts.reduce((a, b) => a + b, 0) : null;
+  }
   return (NINJA && NINJA.prices[c]) || null;
 }
 function effectivePrices() {
@@ -460,6 +477,17 @@ function effectivePrices() {
 }
 /** Where a default price comes from, for tooltips. */
 function priceSource(c) {
+  if (c.startsWith("fossil:")) {
+    const fs = fossilList(c);
+    const items = [...fs.map((f) => `${f} Fossil`), RESONATORS[fs.length - 1]];
+    const p = marketPrice(c);
+    return items.map((n) => `${n} ${currencyByName(n) ? sig4(currencyByName(n)) + "c" : "(no price)"}`).join(" + ")
+      + (p != null ? ` = ${sig4(p)}c` : "; refresh poe.ninja or enter a price");
+  }
+  if (c.startsWith("essence:")) {
+    const p = marketPrice(c);
+    return p ? `poe.ninja: ${sig4(p)} chaos` : "No poe.ninja price yet (refresh, or enter one)";
+  }
   if (isBench(c)) {
     const cost = benchCostOf(c);
     if (!cost) return "Not a bench craft for this item";
@@ -541,6 +569,39 @@ for (const b of document.querySelectorAll("#unitSeg button")) {
     renderPrices();
     if (LAST_RESULT) (LAST_RESULT.kind === "ev" ? showEv : showResults)(LAST_RESULT.r);
   });
+}
+/** Pick 1-4 fossils for a resonator; calls `done("fossil:A+B")`. */
+function openFossils(done) {
+  const bg = h("div", { class: "modal-bg" });
+  const close = () => bg.remove();
+  const picked = new Set();
+  const count = h("span", { class: "muted small" });
+  const ok = h("button", { class: "primary", disabled: true, onclick: () => {
+    const names = POOL.fossils.map((f) => f.name).filter((n) => picked.has(n));
+    close(); done("fossil:" + names.join("+"));
+  } }, "Add");
+  const grid = h("div", { class: "fossil-grid" });
+  const boxes = [];
+  const refresh = () => {
+    count.textContent = picked.size ? `${picked.size} fossil${picked.size === 1 ? "" : "s"}: ${RESONATORS[picked.size - 1]}` : "pick 1 to 4";
+    ok.disabled = picked.size === 0;
+    for (const [cb, f] of boxes) cb.disabled = !!f.unsupported || (!picked.has(f.name) && picked.size >= 4);
+  };
+  for (const f of POOL.fossils) {
+    const cb = h("input", { type: "checkbox", onchange: (e) => { e.target.checked ? picked.add(f.name) : picked.delete(f.name); refresh(); } });
+    boxes.push([cb, f]);
+    const p = currencyByName(f.full);
+    grid.append(h("label", { class: f.unsupported ? "off" : null, title: f.unsupported ? `Not supported yet: it ${f.unsupported}` : f.descriptions.join("\n") },
+      cb, h("span", {}, f.name, p ? h("span", { class: "muted small" }, ` ${sig4(toUnit(p))} ${unitName()}`) : null,
+        h("div", { class: "muted small" }, f.unsupported ? `not supported yet (${f.unsupported})` : f.descriptions.join(", ")))));
+  }
+  bg.append(h("div", { class: "modal prices-modal" },
+    h("div", { class: "modal-head" }, h("h3", {}, "Fossils"), count),
+    h("div", { class: "modal-body" }, grid),
+    h("div", { class: "modal-foot" }, h("button", { onclick: close }, "Cancel"), ok)));
+  bg.addEventListener("mousedown", (e) => { if (e.target === bg) close(); });
+  document.body.append(bg);
+  refresh();
 }
 function openPrices() {
   const bg = h("div", { class: "modal-bg" });
@@ -674,7 +735,7 @@ async function refreshPool() {
     poolErr = null;
     indexPool();
     info.innerHTML = "";
-    info.append(`${POOL.base.name} (${POOL.base.item_class}) · ${POOL.mods.filter((m) => !m.crafted).length} mods · ${(POOL.bench || []).length} bench crafts · ${POOL.magic_only ? "magic only · " : ""}`,
+    info.append(`${POOL.base.name} (${POOL.base.item_class}) · ${POOL.mods.filter((m) => m.rollable).length} mods · ${(POOL.bench || []).length} bench crafts · ${POOL.magic_only ? "magic only · " : ""}`,
       h("span", { class: "pill P" }, `P ${POOL.max_prefix}`), " ", h("span", { class: "pill S" }, `S ${POOL.max_suffix}`));
   } catch (e) {
     POOL = null; POOL_IDX = null; poolErr = e.message;
@@ -722,7 +783,7 @@ function indexPool() {
     m.clean = cleanText(m.text);
     byId.set(m.id, m);
     // Bench mods aren't part of the natural tier ladder; they're picked as "do" actions.
-    if (m.crafted) continue;
+    if (!m.rollable) continue;
     const key = m.type + "|" + m.affix;
     let t = types.get(key);
     if (!t) { t = { kind: "type", type: m.type, affix: m.affix, mods: [], weight: 0 }; types.set(key, t); }
@@ -855,11 +916,15 @@ function renderNode(name) {
   } else {
     st.do = st.do || [];
     const acts = h("div", { class: "do-row" }, h("span", { class: "kw" }, "DO"));
-    st.do.forEach((c, k) => acts.append(h("span", { class: "act" + (isHarvest(c) ? " harvest" : isBench(c) ? " bench" : ""), title: c }, actionLabel(c),
+    st.do.forEach((c, k) => acts.append(h("span", { class: "act" + (isHarvest(c) ? " harvest" : isBench(c) ? " bench" : c.startsWith("essence:") ? " essence" : c.startsWith("fossil:") ? " fossil" : ""), title: c }, actionLabel(c),
       h("button", { title: "remove", onclick: () => { st.do.splice(k, 1); changed(); render(); } }, "×"))));
     if (!st.do.length) acts.append(h("span", { class: "muted small", style: "font-style:italic" }, "nothing (check only)"));
     acts.append(h("select", { title: "Add a currency or harvest craft applied when entering this state", style: "width:66px",
-      onchange: (e) => { if (e.target.value) { st.do.push(e.target.value); changed(); render(); renderPrices(); } } },
+      onchange: (e) => {
+        const v = e.target.value; if (!v) return;
+        if (v === "__fossil__") { e.target.value = ""; openFossils((name) => { st.do.push(name); changed(); render(); renderPrices(); }); return; }
+        st.do.push(v); changed(); render(); renderPrices();
+      } },
       h("option", { value: "" }, "+ do"), actionOptions()));
     body.append(acts, h("div", { class: "then muted small" }, "then go to the first match:"));
     st.transitions.forEach((t, i) => body.append(renderTransition(name, st, t, i)));

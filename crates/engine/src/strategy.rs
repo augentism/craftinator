@@ -120,14 +120,14 @@ impl ItemSpec {
     }
 }
 
-/// Prices by action name. `"bench:<ModId>"` keys price the strategy's bench crafts
-/// (`bench`: mod id per slot); prices for bench crafts it doesn't use are ignored.
-pub fn parse_prices(map: &HashMap<String, f64>, bench: &[String]) -> Result<[f64; N_ACTIONS]> {
+/// Prices by action name. `"bench:…"`, `"essence:…"` and `"fossil:…"` keys price the
+/// strategy's slot actions; prices for ones it doesn't use are ignored.
+pub fn parse_prices(map: &HashMap<String, f64>, slots: &SlotNames) -> Result<[f64; N_ACTIONS]> {
     let mut prices = [0.0; N_ACTIONS];
     for (k, v) in map {
-        if let Some(id) = k.strip_prefix("bench:") {
-            if let Some(slot) = bench.iter().position(|b| b == id) {
-                prices[Action::Bench(slot as u8).index()] = *v;
+        if SlotNames::is_slot_key(k) {
+            if let Some(a) = slots.find(k) {
+                prices[a.index()] = *v;
             }
             continue;
         }
@@ -135,6 +135,50 @@ pub fn parse_prices(map: &HashMap<String, f64>, bench: &[String]) -> Result<[f64
         prices[c.index()] = *v;
     }
     Ok(prices)
+}
+
+/// Names of the per-strategy slot actions (bench crafts, essences, fossil combinations).
+#[derive(Clone, Debug, Default)]
+pub struct SlotNames {
+    /// (action, JSON name, UI label)
+    pub slots: Vec<(Action, String, String)>,
+}
+
+impl SlotNames {
+    pub fn is_slot_key(k: &str) -> bool {
+        k.starts_with("bench:") || k.starts_with("essence:") || k.starts_with("fossil:")
+    }
+
+    /// Comparable form of a slot name: fossil lists are order- and case-insensitive.
+    pub fn normalize(k: &str) -> String {
+        match k.strip_prefix("fossil:") {
+            Some(list) => {
+                let mut v: Vec<String> = list
+                    .split('+')
+                    .map(|f| {
+                        let f = f.trim().to_lowercase();
+                        f.strip_suffix(" fossil").unwrap_or(&f).to_string()
+                    })
+                    .collect();
+                v.sort();
+                format!("fossil:{}", v.join("+"))
+            }
+            None => k.to_string(),
+        }
+    }
+
+    pub fn find(&self, k: &str) -> Option<Action> {
+        let n = Self::normalize(k);
+        self.slots.iter().find(|s| Self::normalize(&s.1) == n).map(|s| s.0)
+    }
+
+    fn get(&self, a: Action) -> Option<&(Action, String, String)> {
+        self.slots.iter().find(|s| s.0 == a)
+    }
+
+    fn count(&self, f: impl Fn(Action) -> bool) -> usize {
+        self.slots.iter().filter(|s| f(s.0)).count()
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -223,9 +267,8 @@ pub struct Strategy {
     pub start_item: Item,
     pub prices: [f64; N_ACTIONS],
     pub has_prices: bool,
-    /// Mod id and UI label of each bench slot (`Action::Bench`).
-    pub bench_names: Vec<String>,
-    pub bench_labels: Vec<String>,
+    /// Names and labels of the bench / essence / fossil slots.
+    pub slots: SlotNames,
     /// Price of one base item, charged once per base used.
     pub base_cost: f64,
     pub outcomes: Vec<String>,
@@ -249,20 +292,18 @@ impl Strategy {
         let mut pool = f.item.build_pool(db, f.rules.clone())?;
         let start_item = f.item.build_item(db, &pool)?;
 
-        // Resolve action names; bench crafts get slots in `pool.bench_slots`.
-        let mut bench_names: Vec<String> = Vec::new();
+        // Resolve action names; bench crafts, essences and fossils get pool slots.
+        let mut slots = SlotNames::default();
         let mut acts: BTreeMap<&str, Vec<Action>> = BTreeMap::new();
         for (name, s) in &f.states {
             let mut v = Vec::with_capacity(s.actions.len());
             for a in &s.actions {
-                let act = resolve_action(db, &mut pool, &mut bench_names, a).with_context(|| format!("state '{name}'"))?;
+                let act = resolve_action(db, &mut pool, &mut slots, a).with_context(|| format!("state '{name}'"))?;
                 v.push(act);
             }
             acts.insert(name, v);
         }
-        let bench_labels: Vec<String> =
-            pool.bench_slots.iter().map(|&pm| format!("Bench: {}", bench_text(db, &pool, pm))).collect();
-        let prices = parse_prices(&f.prices, &bench_names)?;
+        let prices = parse_prices(&f.prices, &slots)?;
 
         let state_names: Vec<String> = f.states.keys().cloned().collect();
         if state_names.len() > u16::MAX as usize {
@@ -338,8 +379,7 @@ impl Strategy {
             start_item,
             prices,
             has_prices: !f.prices.is_empty(),
-            bench_names,
-            bench_labels,
+            slots,
             base_cost: f.base_cost.max(0.0),
             outcomes,
             start: {
@@ -479,27 +519,110 @@ impl Strategy {
 }
 
 /// Resolve one `do` entry: an action name, or `"bench:<ModId>"` (given a slot).
-fn resolve_action(db: &Db, pool: &mut Pool, names: &mut Vec<String>, a: &str) -> Result<Action> {
-    let Some(id) = a.strip_prefix("bench:") else {
+fn resolve_action(db: &Db, pool: &mut Pool, slots: &mut SlotNames, a: &str) -> Result<Action> {
+    if !SlotNames::is_slot_key(a) {
         let act: Action = a.parse().map_err(|e: String| anyhow!(e))?;
-        if matches!(act, Action::Bench(_)) {
-            bail!("name bench crafts as \"bench:<ModId>\", not '{a}'");
+        if matches!(act, Action::Bench(_) | Action::Essence(_) | Action::Fossil(_)) {
+            bail!("name these as \"bench:<ModId>\", \"essence:<Name>\" or \"fossil:<A>+<B>\", not '{a}'");
         }
         return Ok(act);
+    }
+    if let Some(act) = slots.find(a) {
+        return Ok(act);
+    }
+    let full = |n: usize, what: &str| -> Result<()> {
+        if n >= action::MAX_BENCH {
+            bail!("a strategy can use at most {} different {what}", action::MAX_BENCH);
+        }
+        Ok(())
     };
-    if let Some(k) = names.iter().position(|n| n == id) {
-        return Ok(Action::Bench(k as u8));
+    let (act, name, label) = if let Some(id) = a.strip_prefix("bench:") {
+        let pm = pool
+            .lookup(db, id)
+            .filter(|pm| pool.bench.iter().any(|b| b.0 == *pm))
+            .ok_or_else(|| anyhow!("'{id}' is not a bench craft for this item"))?;
+        full(pool.bench_slots.len(), "bench crafts")?;
+        pool.bench_slots.push(pm);
+        let act = Action::Bench(pool.bench_slots.len() as u8 - 1);
+        (act, a.to_string(), format!("Bench: {}", bench_text(db, pool, pm)))
+    } else if let Some(n) = a.strip_prefix("essence:") {
+        let &(k, pm) = pool
+            .essences
+            .iter()
+            .find(|(k, _)| db.essences[*k].name.eq_ignore_ascii_case(n.trim()) || db.essences[*k].id == n)
+            .ok_or_else(|| anyhow!("'{n}' is not an essence that can be used on this item"))?;
+        full(pool.essence_slots.len(), "essences")?;
+        pool.essence_slots.push(pm);
+        let act = Action::Essence(pool.essence_slots.len() as u8 - 1);
+        let e = &db.essences[k];
+        (act, format!("essence:{}", e.name), e.name.clone())
+    } else {
+        let list = a.strip_prefix("fossil:").unwrap_or_default();
+        let mut idx = Vec::new();
+        for f in list.split('+').filter(|f| !f.trim().is_empty()) {
+            let k = db.find_fossil(f).ok_or_else(|| anyhow!("unknown fossil '{}'", f.trim()))?;
+            if let Some(why) = &db.fossils[k].unsupported {
+                bail!("{} isn't supported yet (it {why})", db.fossils[k].name);
+            }
+            if !idx.contains(&k) {
+                idx.push(k);
+            }
+        }
+        if idx.is_empty() || idx.len() > 4 {
+            bail!("a resonator holds 1 to 4 fossils: '{a}'");
+        }
+        idx.sort_by(|x, y| db.fossils[*x].name.cmp(&db.fossils[*y].name));
+        full(pool.fossil_slots.len(), "fossil combinations")?;
+        pool.fossil_slots.push(fossil_weights(db, pool, &idx));
+        let act = Action::Fossil(pool.fossil_slots.len() as u8 - 1);
+        let short: Vec<&str> =
+            idx.iter().map(|&k| db.fossils[k].name.strip_suffix(" Fossil").unwrap_or(&db.fossils[k].name)).collect();
+        (act, format!("fossil:{}", short.join("+")), format!("Fossils: {}", short.join(" + ")))
+    };
+    slots.slots.push((act, name, label));
+    Ok(act)
+}
+
+/// Per-pool-mod weight multipliers of a fossil combination (Craft of Exile's
+/// `getModulationForTags`): positive tag weights add up across fossils and a mod is
+/// multiplied by the sum over its tags; negative weights multiply. Sanctified makes a
+/// tier's weight `w × (1 + (level − 40) / 100)`.
+pub fn fossil_weights(db: &Db, pool: &Pool, fossils: &[usize]) -> Vec<f64> {
+    let mut pos: HashMap<u32, f64> = HashMap::new();
+    let mut neg: HashMap<u32, f64> = HashMap::new();
+    let mut sanctified = false;
+    let mut no_tagless = false;
+    for &k in fossils {
+        let f = &db.fossils[k];
+        for &(t, w) in &f.positive {
+            *pos.entry(t).or_insert(0.0) += w as f64 / 100.0;
+        }
+        for &(t, w) in &f.negative {
+            *neg.entry(t).or_insert(1.0) *= w as f64 / 100.0;
+        }
+        sanctified |= f.sanctified;
+        no_tagless |= f.no_tagless;
     }
-    let pm = pool
-        .lookup(db, id)
-        .filter(|pm| pool.bench.iter().any(|b| b.0 == *pm))
-        .ok_or_else(|| anyhow!("'{id}' is not a bench craft for this item"))?;
-    if names.len() >= action::MAX_BENCH {
-        bail!("a strategy can use at most {} different bench crafts", action::MAX_BENCH);
-    }
-    names.push(id.to_string());
-    pool.bench_slots.push(pm);
-    Ok(Action::Bench(names.len() as u8 - 1))
+    pool.mods
+        .iter()
+        .map(|pm| {
+            let d = &db.mods[pm.def as usize];
+            let p: f64 = d.implicit_tags.iter().filter_map(|t| pos.get(t)).sum();
+            let mut m = if p > 0.0 { p } else { 1.0 };
+            for t in &d.implicit_tags {
+                if let Some(x) = neg.get(t) {
+                    m *= x;
+                }
+            }
+            if sanctified {
+                m *= 1.0 + (pm.level as f64 - 40.0) / 100.0;
+            }
+            if no_tagless && d.implicit_tags.is_empty() {
+                m = 0.0;
+            }
+            m.max(0.0)
+        })
+        .collect()
 }
 
 /// One-line text of a bench mod, e.g. "+(25-34) to maximum Life".
@@ -510,17 +633,16 @@ pub fn bench_text(db: &Db, pool: &Pool, pm: u16) -> String {
 impl Strategy {
     /// JSON name of an action in this strategy (bench slots as `"bench:<ModId>"`).
     pub fn action_name(&self, a: Action) -> String {
-        match a {
-            Action::Bench(k) => format!("bench:{}", self.bench_names.get(k as usize).map_or("?", |s| s.as_str())),
-            _ => a.name(),
-        }
+        self.slots.get(a).map_or_else(|| a.name(), |s| s.1.clone())
     }
 
     /// UI label of an action in this strategy.
     pub fn action_label(&self, a: Action) -> String {
-        match a {
-            Action::Bench(k) => self.bench_labels.get(k as usize).cloned().unwrap_or_else(|| a.label()),
-            _ => a.label(),
-        }
+        self.slots.get(a).map_or_else(|| a.label(), |s| s.2.clone())
+    }
+
+    /// How many bench crafts / essences / fossil combinations the strategy uses.
+    pub fn slot_count(&self) -> usize {
+        self.slots.count(|_| true)
     }
 }

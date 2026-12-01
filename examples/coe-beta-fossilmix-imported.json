@@ -1,0 +1,54 @@
+{
+  "item": {
+    "base": "Two-Stone Ring",
+    "ilvl": 84,
+    "rarity": "normal"
+  },
+  "max_steps": 1000000,
+  "start": "1_step_1",
+  "states": {
+    "1_step_1": {
+      "do": [
+        "fossil:Sanctified+Pristine+Aetheric+Serrated"
+      ],
+      "note": "Craft of Exile: Step 1",
+      "transitions": [
+        {
+          "goto": "success",
+          "if": {
+            "all": [
+              {
+                "has": {
+                  "tier": {
+                    "max": 1
+                  },
+                  "type": "IncreasedLife"
+                }
+              },
+              {
+                "has": {
+                  "type": "FireDamage"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "goto": "1_step_1"
+        }
+      ]
+    },
+    "success": {
+      "outcome": "success"
+    }
+  },
+  "ui": {
+    "imported_from": "craftofexile-beta",
+    "pos": {
+      "1_step_1": [
+        68.0,
+        98.0
+      ]
+    }
+  }
+}

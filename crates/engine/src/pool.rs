@@ -59,6 +59,12 @@ pub struct PoolMod {
     pub avail_count: u8,
     /// A crafting bench mod (never rolled by currency; weight 0).
     pub crafted: bool,
+    /// Rolled by currency at this item level (false for bench/essence-only mods and
+    /// mods above the item level that only essences add).
+    pub rollable: bool,
+    /// On the natural tier ladder, so tier filters apply (false for bench and
+    /// essence-only mods).
+    pub ladder: bool,
     /// Meta-craft effects of this mod (`meta::*` bits).
     pub meta: u16,
     stats: [StatRoll; MAX_STATS],
@@ -112,6 +118,13 @@ pub struct Pool {
     pub bench_remove: Option<Vec<(String, u32)>>,
     /// Pool mods of the bench crafts a strategy uses, by `Action::Bench` slot.
     pub bench_slots: Vec<u16>,
+    /// Essences usable on this base: (index into `Db::essences`, pool mod forced).
+    pub essences: Vec<(usize, u16)>,
+    /// Essence pool mods a strategy uses, by `Action::Essence` slot.
+    pub essence_slots: Vec<u16>,
+    /// Weight multiplier per pool mod for each fossil combination a strategy uses,
+    /// by `Action::Fossil` slot.
+    pub fossil_slots: Vec<Vec<f64>>,
 }
 
 /// Mod tags that harvest crafts select on (RePoE `implicit_tags` names), in the
@@ -233,11 +246,28 @@ impl Pool {
         }
         let mut crafted: Vec<u32> = bench_cost.keys().copied().collect();
         crafted.sort_unstable();
+        // Essences for this item class. Their mods may be essence-only or above the item
+        // level; those join the pool with zero weight too (essences force them).
+        let rollable_defs: HashSet<u32> = kept.iter().map(|k| k.0).collect();
+        let natural_defs: HashSet<u32> = tier_of.keys().copied().collect();
+        let essence_list: Vec<(usize, u32)> = db
+            .essences
+            .iter()
+            .enumerate()
+            .filter_map(|(k, e)| Some((k, *e.mods.get(&base.item_class)?)))
+            .collect();
+        let mut extra: Vec<u32> = crafted.clone();
+        for &(_, d) in &essence_list {
+            if !rollable_defs.contains(&d) && !extra.contains(&d) {
+                extra.push(d);
+            }
+        }
         {
-            let mut by_type_c: HashMap<(u32, Affix), Vec<u32>> = HashMap::new();
-            for &i in &crafted {
+            // Tier the extra mods that aren't on a natural ladder among themselves.
+            let mut by_type_c: HashMap<(u32, Affix, bool), Vec<u32>> = HashMap::new();
+            for &i in extra.iter().filter(|i| !natural_defs.contains(i)) {
                 let m = &db.mods[i as usize];
-                by_type_c.entry((m.mod_type, m.affix)).or_default().push(i);
+                by_type_c.entry((m.mod_type, m.affix, Some(m.domain) == crafted_domain)).or_default().push(i);
             }
             for v in by_type_c.values_mut() {
                 v.sort_by(|&a, &b| {
@@ -274,7 +304,7 @@ impl Pool {
             (ma.affix, db.types.name(ma.mod_type), tier_of[a].0)
                 .cmp(&(mb.affix, db.types.name(mb.mod_type), tier_of[b].0))
         });
-        for &i in &crafted {
+        for &i in &extra {
             kept.push((i, vec![0; n_masks]));
             avail_of.insert(i, tier_of[&i]);
         }
@@ -330,6 +360,8 @@ impl Pool {
                 avail_rank: avail_of[i].0,
                 avail_count: avail_of[i].1,
                 crafted: Some(m.domain) == crafted_domain,
+                rollable: rollable_defs.contains(i),
+                ladder: natural_defs.contains(i),
                 meta: meta::of(db, m),
                 stats,
                 n_stats: m.stats.len() as u8,
@@ -347,6 +379,7 @@ impl Pool {
             }
         }
         let by_def: HashMap<u32, u16> = mods.iter().enumerate().map(|(j, pm)| (pm.def, j as u16)).collect();
+        let essences: Vec<(usize, u16)> = essence_list.iter().map(|&(k, d)| (k, by_def[&d])).collect();
         let bench = crafted.iter().map(|d| (by_def[d], bench_cost[d].clone())).collect();
 
         let domain = db.domains.name(base.domain);
@@ -376,6 +409,9 @@ impl Pool {
             type_names: type_names_map,
             bench,
             bench_slots: Vec::new(),
+            essences,
+            essence_slots: Vec::new(),
+            fossil_slots: Vec::new(),
             bench_remove: db
                 .bench_remove
                 .as_ref()

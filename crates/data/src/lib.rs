@@ -182,6 +182,10 @@ pub struct Db {
     pub bench: Vec<BenchCraft>,
     /// Cost of the bench option that removes crafted mods, and the classes it applies to.
     pub bench_remove: Option<BenchCraft>,
+    /// Essences (RePoE `essences.json`), by tier within each type.
+    pub essences: Vec<Essence>,
+    /// Fossils (RePoE `fossils.json`).
+    pub fossils: Vec<Fossil>,
 }
 
 // ---------------------------------------------------------------- raw JSON
@@ -270,6 +274,12 @@ impl Db {
         }
         if let Ok(text) = std::fs::read_to_string(dir.join("crafting_bench_options.json")) {
             db.load_bench(&text)?;
+        }
+        if let Ok(text) = std::fs::read_to_string(dir.join("essences.json")) {
+            db.load_essences(&text)?;
+        }
+        if let Ok(text) = std::fs::read_to_string(dir.join("fossils.json")) {
+            db.load_fossils(&text)?;
         }
         Ok(db)
     }
@@ -483,5 +493,170 @@ impl Db {
         self.bench = bench;
         self.bench_remove = remove;
         Ok(())
+    }
+}
+
+/// One essence: the mod it forces, per item class.
+#[derive(Debug, Clone)]
+pub struct Essence {
+    /// Metadata id, e.g. `Metadata/Items/Currency/CurrencyEssenceGreed5`.
+    pub id: String,
+    /// e.g. "Screaming Essence of Greed".
+    pub name: String,
+    pub level: u32,
+    /// Corruption-only essences (Hysteria, Insanity, ...).
+    pub corruption_only: bool,
+    /// item class -> index into `Db::mods`.
+    pub mods: HashMap<String, u32>,
+}
+
+/// One fossil's effect on mod weights and its special behaviour.
+#[derive(Debug, Clone)]
+pub struct Fossil {
+    pub id: String,
+    /// e.g. "Pristine Fossil".
+    pub name: String,
+    /// (tag, weight percent): e.g. life ×1000 = 10× as likely.
+    pub positive: Vec<(u32, u32)>,
+    pub negative: Vec<(u32, u32)>,
+    pub descriptions: Vec<String>,
+    /// Effects beyond tag weights (forced/added mods, corrupted essences, ...),
+    /// which aren't modelled yet; `None` = fully supported.
+    pub unsupported: Option<String>,
+    /// Sanctified: higher-level tiers are more likely.
+    pub sanctified: bool,
+    /// Opulent: mods without tags can't roll (RePoE only has this as the "NoTagless"
+    /// description; Craft of Exile weights tag -1 by 0).
+    pub no_tagless: bool,
+}
+
+#[derive(Deserialize)]
+struct RawEssenceType {
+    #[serde(default)]
+    is_corruption_only: bool,
+}
+
+#[derive(Deserialize)]
+struct RawEssence {
+    name: String,
+    #[serde(default)]
+    level: u32,
+    #[serde(default)]
+    mods: HashMap<String, Option<String>>,
+    #[serde(rename = "type")]
+    kind: RawEssenceType,
+}
+
+#[derive(Deserialize)]
+struct RawFossilWeight {
+    tag: String,
+    weight: u32,
+}
+
+#[derive(Deserialize)]
+struct RawFossil {
+    name: String,
+    #[serde(default)]
+    positive_mod_weights: Vec<RawFossilWeight>,
+    #[serde(default)]
+    negative_mod_weights: Vec<RawFossilWeight>,
+    #[serde(default)]
+    descriptions: HashMap<String, String>,
+    #[serde(default)]
+    added_mods: Vec<String>,
+    #[serde(default)]
+    forced_mods: Vec<String>,
+    #[serde(default)]
+    corrupted_essence_chance: u32,
+    #[serde(default)]
+    rolls_lucky: bool,
+    #[serde(default)]
+    mirrors: bool,
+    #[serde(default)]
+    sell_price_mods: Vec<String>,
+    #[serde(default)]
+    allowed_tags: Vec<String>,
+    #[serde(default)]
+    forbidden_tags: Vec<String>,
+}
+
+impl Db {
+    pub fn load_essences(&mut self, json: &str) -> Result<()> {
+        let raw: HashMap<String, RawEssence> = serde_json::from_str(json).context("parsing essences.json")?;
+        let mut out: Vec<Essence> = raw
+            .into_iter()
+            .map(|(id, r)| Essence {
+                mods: r
+                    .mods
+                    .iter()
+                    .filter_map(|(c, m)| Some((c.clone(), *self.mod_index.get(m.as_deref()?)?)))
+                    .collect(),
+                id,
+                name: r.name,
+                level: r.level,
+                corruption_only: r.kind.is_corruption_only,
+            })
+            .collect();
+        out.sort_by(|a, b| a.name.rsplit(" of ").next().cmp(&b.name.rsplit(" of ").next()).then(a.level.cmp(&b.level)));
+        self.essences = out;
+        Ok(())
+    }
+
+    pub fn load_fossils(&mut self, json: &str) -> Result<()> {
+        let raw: HashMap<String, RawFossil> = serde_json::from_str(json).context("parsing fossils.json")?;
+        let mut out = Vec::new();
+        for (id, r) in raw {
+            if r.name.is_empty() {
+                continue;
+            }
+            let mut why = Vec::new();
+            if !r.forced_mods.is_empty() {
+                why.push("adds a forced mod");
+            }
+            if !r.added_mods.is_empty() {
+                why.push("adds extra mods to the pool");
+            }
+            if r.corrupted_essence_chance > 0 {
+                why.push("can add corrupted essence mods");
+            }
+            if !r.sell_price_mods.is_empty() {
+                why.push("adds a sell-price mod");
+            }
+            if r.mirrors {
+                why.push("mirrors");
+            }
+            if !r.allowed_tags.is_empty() || !r.forbidden_tags.is_empty() {
+                why.push("is limited to some bases");
+            }
+            let tags = |v: &[RawFossilWeight], db: &mut Db| v.iter().map(|w| (db.tags.intern(&w.tag), w.weight)).collect();
+            let positive = tags(&r.positive_mod_weights, self);
+            let negative = tags(&r.negative_mod_weights, self);
+            if r.positive_mod_weights.is_empty() && r.negative_mod_weights.is_empty() && !r.rolls_lucky && why.is_empty() {
+                why.push("fractures a mod");
+            }
+            let no_tagless = r.descriptions.contains_key("NoTagless");
+            let mut descriptions: Vec<String> = r.descriptions.into_values().collect();
+            descriptions.sort();
+            out.push(Fossil {
+                id,
+                name: r.name,
+                positive,
+                negative,
+                descriptions,
+                unsupported: (!why.is_empty()).then(|| why.join(", ")),
+                sanctified: r.rolls_lucky,
+                no_tagless,
+            });
+        }
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        self.fossils = out;
+        Ok(())
+    }
+
+    /// Find a fossil by name ("Pristine Fossil" or "Pristine", case-insensitive).
+    pub fn find_fossil(&self, name: &str) -> Option<usize> {
+        let n = name.trim().to_lowercase();
+        let n = n.strip_suffix(" fossil").unwrap_or(&n);
+        self.fossils.iter().position(|f| f.name.to_lowercase().strip_suffix(" fossil") == Some(n))
     }
 }

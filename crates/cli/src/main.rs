@@ -352,7 +352,7 @@ fn cmd_calc(db: &Db, file: &Path, verify: Option<u64>) -> Result<()> {
     let f: CalcFile = serde_json::from_str(&json).with_context(|| format!("parsing {}", file.display()))?;
     let pool = f.item.build_pool(db, f.rules.clone())?;
     let item = f.item.build_item(db, &pool)?;
-    let prices = parse_prices(&f.prices, &[])?;
+    let prices = parse_prices(&f.prices, &craft_engine::strategy::SlotNames::default())?;
     let mut cc = CondCompiler::new(db, &pool, &f.defs);
     let target = cc.compile(&f.target).context("in `target`")?;
     for w in &cc.warnings {

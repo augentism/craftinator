@@ -1,0 +1,23 @@
+{
+  "item": { "base": "Two-Stone Ring", "ilvl": 84, "rarity": "normal" },
+  "start": "fossil",
+  "states": {
+    "fossil": {
+      "do": ["fossil:Frigid+Pristine"],
+      "transitions": [
+        { "if": { "all": [
+          { "has": { "type": "IncreasedLife", "tier": { "max": 2 } } },
+          { "has": { "type": "ColdResistance", "tier": { "max": 2 } } } ] }, "goto": "done" },
+        { "goto": "fossil" }
+      ]
+    },
+    "done": { "outcome": "success" }
+  },
+  "ui": {
+    "template": {
+      "title": "Ring: fossils for life + cold resistance",
+      "description": "Reroll with a Potent Chaotic Resonator holding a Frigid Fossil (10x cold mods, no fire mods) and a Pristine Fossil (10x life mods, no defence mods) until T1/T2 life and T1/T2 cold resistance. Fossil and resonator prices come from poe.ninja."
+    },
+    "pos": { "fossil": [30, 60], "done": [510, 60] }
+  }
+}

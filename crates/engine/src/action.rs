@@ -198,6 +198,10 @@ pub enum Action {
     Bench(u8),
     /// Crafting bench: remove all crafted mods.
     RemoveCrafted,
+    /// An essence: slot into `Pool::essence_slots` (`"essence:<Name>"`).
+    Essence(u8),
+    /// A resonator with 1-4 fossils: slot into `Pool::fossil_slots` (`"fossil:<A>+<B>"`).
+    Fossil(u8),
 }
 
 /// Bench crafts one strategy can use.
@@ -207,7 +211,9 @@ const N_HARVEST: usize = 16 + 16 + 4 + 6 + 5 + AUGMENT_TYPES.len();
 const BENCH_BASE: usize = N_CURRENCY + N_HARVEST;
 
 /// Number of distinct actions (orbs, harvest crafts, bench slots): size of usage/price arrays.
-pub const N_ACTIONS: usize = BENCH_BASE + MAX_BENCH + 1;
+const ESSENCE_BASE: usize = BENCH_BASE + MAX_BENCH + 1;
+const FOSSIL_BASE: usize = ESSENCE_BASE + MAX_BENCH;
+pub const N_ACTIONS: usize = FOSSIL_BASE + MAX_BENCH;
 
 const RESIST_PAIRS: [(Element, Element); 6] = [
     (Element::Fire, Element::Cold),
@@ -240,12 +246,20 @@ impl Action {
             }
             Action::Bench(k) => BENCH_BASE + k as usize,
             Action::RemoveCrafted => BENCH_BASE + MAX_BENCH,
+            Action::Essence(k) => ESSENCE_BASE + k as usize,
+            Action::Fossil(k) => FOSSIL_BASE + k as usize,
         }
     }
 
     pub fn from_index(i: usize) -> Action {
         if i < N_CURRENCY {
             return Action::Orb(Currency::ALL[i]);
+        }
+        if i >= FOSSIL_BASE {
+            return Action::Fossil((i - FOSSIL_BASE) as u8);
+        }
+        if i >= ESSENCE_BASE {
+            return Action::Essence((i - ESSENCE_BASE) as u8);
         }
         if i >= BENCH_BASE {
             let k = i - BENCH_BASE;
@@ -299,6 +313,8 @@ impl Action {
             },
             // Strategies name bench crafts "bench:<ModId>" (see `Strategy::action_name`).
             Action::Bench(k) => format!("bench_{k}"),
+            Action::Essence(k) => format!("essence_{k}"),
+            Action::Fossil(k) => format!("fossil_{k}"),
             Action::RemoveCrafted => "remove_crafted".into(),
         }
     }
@@ -329,6 +345,8 @@ impl Action {
                 Harvest::Augment(t) => format!("Augment {} (add, remove another)", t.label()),
             },
             Action::Bench(k) => format!("Bench craft #{k}"),
+            Action::Essence(k) => format!("Essence #{k}"),
+            Action::Fossil(k) => format!("Fossils #{k}"),
             Action::RemoveCrafted => "Remove crafted mods".into(),
         }
     }
@@ -343,6 +361,8 @@ impl Action {
             Action::Harvest(Harvest::Augment(_)) => "Harvest: Augment (needs Sacred Lifeforce)",
             Action::Harvest(_) => "Harvest: legacy (not in current game data)",
             Action::Bench(_) | Action::RemoveCrafted => "Crafting bench",
+            Action::Essence(_) => "Essences",
+            Action::Fossil(_) => "Fossils",
         }
     }
 }
@@ -382,6 +402,7 @@ pub fn check(a: Action, pool: &Pool, item: &Item) -> ApplyResult {
     match a {
         Action::Orb(c) => currency::check(c, pool, item),
         Action::Bench(k) => bench_check(pool, item, k),
+        Action::Essence(_) | Action::Fossil(_) => reroll_check(item),
         Action::RemoveCrafted => {
             if pool.bench_remove.is_none() {
                 Err("the bench can't remove crafted mods from this item")
@@ -419,6 +440,8 @@ pub fn apply(a: Action, pool: &Pool, item: &mut Item, rng: &mut Rng) -> ApplyRes
         Action::Harvest(h) => h,
         Action::Orb(c) => return currency::apply(c, pool, item, rng),
         Action::Bench(k) => return bench_apply(pool, item, rng, k),
+        Action::Essence(k) => return essence_apply(pool, item, rng, k),
+        Action::Fossil(k) => return fossil_apply(pool, item, rng, k),
         Action::RemoveCrafted => {
             check(a, pool, item)?;
             item.retain(pool, |m| !pool.mods[m.pm as usize].crafted);
@@ -563,7 +586,7 @@ pub fn apply(a: Action, pool: &Pool, item: &mut Item, rng: &mut Rng) -> ApplyRes
 pub fn resist_target(pool: &Pool, pm: u16, to: Element) -> Option<u16> {
     let old = &pool.mods[pm as usize];
     (0..pool.mods.len())
-        .filter(|&i| pool.mod_type_name(i as u16) == to.mod_type() && pool.mods[i].affix == old.affix)
+        .filter(|&i| pool.mods[i].rollable && pool.mod_type_name(i as u16) == to.mod_type() && pool.mods[i].affix == old.affix)
         .min_by_key(|&i| (pool.mods[i].tier as i32 - old.tier as i32).abs() * 2 + (pool.mods[i].tier < old.tier) as i32)
         .map(|i| i as u16)
 }
@@ -637,6 +660,66 @@ fn bench_apply(pool: &Pool, item: &mut Item, rng: &mut Rng, k: u8) -> ApplyResul
     bench_prepare(pool, &mut it)?;
     bench_room(pool, &it, pm)?;
     it.push(pool, roll_mod(pool, pm, rng));
+    *item = it;
+    Ok(())
+}
+
+
+/// Essences and fossils can't be used on an item with a meta-craft (Craft of
+/// Exile's `no_metamods` constraint); otherwise any rarity works.
+fn reroll_check(item: &Item) -> ApplyResult {
+    if item.flags != 0 {
+        Err("can't be used on an item with a meta-craft")
+    } else {
+        Ok(())
+    }
+}
+
+/// Essence, as in Craft of Exile: the essence mod must not conflict with what a
+/// reroll keeps; the item becomes rare with the usual mod count, the essence mod
+/// included.
+fn essence_apply(pool: &Pool, item: &mut Item, rng: &mut Rng, k: u8) -> ApplyResult {
+    let &pm = pool.essence_slots.get(k as usize).ok_or("unknown essence")?;
+    reroll_check(item)?;
+    let mut it = *item;
+    it.clear_changeable(pool, rng, true);
+    let m = &pool.mods[pm as usize];
+    if m.blocked_by(&it.groups) {
+        return Err("a similar mod is already present");
+    }
+    it.rarity = Rarity::Rare;
+    let open = match m.affix {
+        craft_data::Affix::Prefix => it.open_prefixes(pool),
+        craft_data::Affix::Suffix => it.open_suffixes(pool),
+    };
+    if open == 0 {
+        return Err("no room for the essence mod");
+    }
+    let n = rng.weighted(pool.rare_mod_count()) as usize;
+    it.push(pool, roll_mod(pool, pm, rng));
+    while it.len() < n {
+        if !currency::add_random_mod(pool, &mut it, rng) {
+            break;
+        }
+    }
+    *item = it;
+    Ok(())
+}
+
+/// Fossils, as in Craft of Exile: reroll as a rare (full side locks only), with
+/// each mod's weight multiplied by the fossils' tag effects.
+fn fossil_apply(pool: &Pool, item: &mut Item, rng: &mut Rng, k: u8) -> ApplyResult {
+    let mult = pool.fossil_slots.get(k as usize).ok_or("unknown fossil combination")?;
+    reroll_check(item)?;
+    let mut it = *item;
+    it.clear_changeable(pool, rng, false);
+    it.rarity = Rarity::Rare;
+    let n = rng.weighted(pool.rare_mod_count()) as usize;
+    while it.len() < n {
+        if !add_random_mod_weighted(pool, &mut it, rng, |i| mult[i]) {
+            break;
+        }
+    }
     *item = it;
     Ok(())
 }

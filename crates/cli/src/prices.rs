@@ -186,6 +186,26 @@ impl PriceStore {
                 value_by_id.insert(id.to_string(), v);
             }
         }
+        // Essences, fossils and resonators: other pages of the same exchange data.
+        let mut extra_warn = Vec::new();
+        for kind in ["Essence", "Fossil", "Resonator"] {
+            let url = format!("{EXCHANGE_URL}?league={}&type={kind}", url_encode(&league));
+            match get_json(&url) {
+                Ok(d) => {
+                    for it in d["items"].as_array().into_iter().flatten() {
+                        if let (Some(id), Some(name)) = (it["id"].as_str(), it["name"].as_str()) {
+                            id_by_name.insert(name.to_string(), id.to_string());
+                        }
+                    }
+                    for l in d["lines"].as_array().into_iter().flatten() {
+                        if let (Some(id), Some(v)) = (l["id"].as_str(), l["primaryValue"].as_f64()) {
+                            value_by_id.insert(id.to_string(), v);
+                        }
+                    }
+                }
+                Err(e) => extra_warn.push(format!("{kind} prices unavailable: {e:#}")),
+            }
+        }
 
         let mut prices = Map::new();
         let mut missing = Vec::new();
@@ -211,7 +231,7 @@ impl PriceStore {
                 lifeforce.insert(key.to_string(), json!(v));
             }
         }
-        let mut warnings: Vec<String> = Vec::new();
+        let mut warnings: Vec<String> = extra_warn;
         let mut harvest_costs = Map::new();
         match fetch_harvest_costs() {
             Ok(costs) => {

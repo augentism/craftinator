@@ -515,7 +515,9 @@ impl<'a> Model<'a> {
         let h = match a {
             Action::Orb(orb) => return self.apply(orb, c),
             Action::Harvest(h) => h,
-            Action::Bench(_) | Action::RemoveCrafted => unreachable!("rejected before analysis"),
+            Action::Bench(_) | Action::RemoveCrafted | Action::Essence(_) | Action::Fossil(_) => {
+                unreachable!("rejected before analysis")
+            }
         };
         let pool = &self.s.pool;
         action::check(a, pool, &self.materialize(&c))?;
@@ -696,8 +698,8 @@ pub fn analyze(s: &Strategy) -> Result<EvReport> {
     for st in &s.states {
         if let CState::Act { actions, .. } = st {
             if let Some(a) = actions.iter().find(|a| !ev_supports(**a)) {
-                if matches!(a, Action::Bench(_) | Action::RemoveCrafted) {
-                    bail!("EV doesn't model the crafting bench yet. Use Run simulation");
+                if matches!(a, Action::Bench(_) | Action::RemoveCrafted | Action::Essence(_) | Action::Fossil(_)) {
+                    bail!("EV doesn't model the crafting bench, essences or fossils yet. Use Run simulation");
                 }
                 bail!(
                     "EV doesn't support '{}': its odds depend on which unrelated mods the item has, which EV \
@@ -906,7 +908,7 @@ fn solve(a: &mut [f64], b: &mut [f64], n: usize) -> std::result::Result<Vec<f64>
 fn ev_supports(a: Action) -> bool {
     !matches!(
         a,
-        Action::Bench(_) | Action::RemoveCrafted |
+        Action::Bench(_) | Action::RemoveCrafted | Action::Essence(_) | Action::Fossil(_) |
         Action::Harvest(
             Harvest::ReforgePlus(_)
                 | Harvest::MoreLikely

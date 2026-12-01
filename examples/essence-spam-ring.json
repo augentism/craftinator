@@ -1,0 +1,21 @@
+{
+  "item": { "base": "Two-Stone Ring", "ilvl": 84, "rarity": "normal" },
+  "start": "essence",
+  "states": {
+    "essence": {
+      "do": ["essence:Screaming Essence of Greed"],
+      "transitions": [
+        { "if": { "has": { "type": "ColdResistance", "tier": { "max": 2 } } }, "goto": "done" },
+        { "goto": "essence" }
+      ]
+    },
+    "done": { "outcome": "success" }
+  },
+  "ui": {
+    "template": {
+      "title": "Ring: essence spam (life regen + cold resistance)",
+      "description": "Spam Screaming Essences of Greed (guaranteed life regeneration on rings) until the ring also has T1/T2 cold resistance. Each essence rerolls the item as a rare with the essence mod included."
+    },
+    "pos": { "essence": [30, 60], "done": [510, 60] }
+  }
+}

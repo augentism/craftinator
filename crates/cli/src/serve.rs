@@ -14,7 +14,7 @@ use tiny_http::{Header, Method, Response, Server};
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
 /// Starter strategies shown in the UI's template picker (also usable with `sim`).
-pub const TEMPLATES: [(&str, &str); 8] = [
+pub const TEMPLATES: [(&str, &str); 10] = [
     ("flask-alt-aug", include_str!("../../../examples/flask-alt-aug.json")),
     ("flask-alt-spam", include_str!("../../../examples/flask-alt-spam.json")),
     ("helmet-alt-regal", include_str!("../../../examples/helmet-alt-regal.json")),
@@ -23,6 +23,8 @@ pub const TEMPLATES: [(&str, &str); 8] = [
     ("cluster-alt-notable", include_str!("../../../examples/cluster-alt-notable.json")),
     ("harvest-reforge-ring", include_str!("../../../examples/harvest-reforge-ring.json")),
     ("bench-lock-chaos-ring", include_str!("../../../examples/bench-lock-chaos-ring.json")),
+    ("essence-spam-ring", include_str!("../../../examples/essence-spam-ring.json")),
+    ("fossil-ring", include_str!("../../../examples/fossil-ring.json")),
 ];
 
 fn templates() -> Result<Value> {
@@ -240,6 +242,7 @@ fn pool_info(db: &Db, body: &str) -> Result<Value> {
                 "tier": pm.tier,
                 "tier_count": pm.tier_count,
                 "crafted": pm.crafted,
+                "rollable": pm.rollable,
                 "level": pm.level,
                 "weight": w[i],
                 "name": d.name,
@@ -271,6 +274,13 @@ fn pool_info(db: &Db, body: &str) -> Result<Value> {
         "mods": mods,
         "bench": bench_list(db, &pool),
         "bench_remove": pool.bench_remove,
+        "essences": essence_list(db, &pool),
+        "fossils": db.fossils.iter().map(|f| json!({
+            "name": f.name.strip_suffix(" Fossil").unwrap_or(&f.name),
+            "full": f.name,
+            "descriptions": f.descriptions,
+            "unsupported": f.unsupported,
+        })).collect::<Vec<_>>(),
     }))
 }
 
@@ -534,4 +544,28 @@ fn bench_list(db: &Db, pool: &Pool) -> Value {
         .collect();
     v.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     Value::Array(v.into_iter().map(|x| x.2).collect())
+}
+
+/// Essences usable on the item: `name` is the strategy action (`essence:<Name>`).
+fn essence_list(db: &Db, pool: &Pool) -> Value {
+    const TIERS: [&str; 8] = ["Whispering", "Muttering", "Weeping", "Wailing", "Screaming", "Shrieking", "Deafening", ""];
+    let mut v: Vec<(usize, u32, String, Value)> = pool
+        .essences
+        .iter()
+        .map(|&(k, pm)| {
+            let e = &db.essences[k];
+            let text = craft_engine::display::plain(&pool.def(db, pm).text);
+            let tier = TIERS.iter().position(|t| !t.is_empty() && e.name.starts_with(t)).unwrap_or(7);
+            let group = if tier == 7 { "Essences: special".to_string() } else { format!("Essences: {}", TIERS[tier]) };
+            (tier, e.level, e.name.clone(), json!({
+                "name": format!("essence:{}", e.name),
+                "label": e.name,
+                "text": text,
+                "group": group,
+                "affix": pool.mods[pm as usize].affix,
+            }))
+        })
+        .collect();
+    v.sort_by(|a, b| (a.0, &a.2).cmp(&(b.0, &b.2)));
+    Value::Array(v.into_iter().map(|x| x.3).collect())
 }

@@ -1,0 +1,42 @@
+{
+  "item": {
+    "base": "Two-Stone Ring",
+    "ilvl": 84,
+    "rarity": "normal"
+  },
+  "max_steps": 1000000,
+  "start": "1_step_1",
+  "states": {
+    "1_step_1": {
+      "do": [
+        "essence:Screaming Essence of Greed"
+      ],
+      "note": "Craft of Exile: Step 1",
+      "transitions": [
+        {
+          "goto": "success",
+          "if": {
+            "has": {
+              "type": "ColdResistance"
+            }
+          }
+        },
+        {
+          "goto": "1_step_1"
+        }
+      ]
+    },
+    "success": {
+      "outcome": "success"
+    }
+  },
+  "ui": {
+    "imported_from": "craftofexile-beta",
+    "pos": {
+      "1_step_1": [
+        68.0,
+        98.0
+      ]
+    }
+  }
+}

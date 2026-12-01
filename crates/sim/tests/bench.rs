@@ -141,3 +141,66 @@ fn bench_charges_removal_when_replacing() {
     assert_eq!(r.used[Action::RemoveCrafted.index()], 1);
     assert_eq!(s.action_name(Action::Bench(1)), "bench:HelenaMasterColdResist1_");
 }
+
+fn strat_with(db: &Db, actions: &[&str]) -> Strategy {
+    let acts: Vec<String> = actions.iter().map(|a| format!(r#""{a}""#)).collect();
+    let json = format!(
+        r#"{{"item":{{"base":"Two-Stone Ring","ilvl":84}},"start":"a",
+            "states":{{"a":{{"do":[{}],"transitions":[{{"goto":"end"}}]}},"end":{{"outcome":"x"}}}}}}"#,
+        acts.join(",")
+    );
+    Strategy::from_json(db, &json).unwrap()
+}
+
+#[test]
+fn essence_forces_its_mod_and_rejects_meta_crafted_items() {
+    let Some(db) = db() else { return };
+    let s = strat_with(&db, &["essence:Screaming Essence of Greed", &format!("bench:{NO_ATTACK}")]);
+    let mut rng = Rng::seed(6);
+    for _ in 0..2000 {
+        let mut it = s.start_item;
+        action::apply(Action::Essence(0), &s.pool, &mut it, &mut rng).unwrap();
+        assert_eq!(it.rarity, Rarity::Rare);
+        assert!(ids(&s, &db, &it, None).contains(&"LifeRegeneration5".to_string()));
+        assert!((4..=6).contains(&it.len()));
+    }
+    let mut it = s.start_item;
+    action::apply(Action::Essence(0), &s.pool, &mut it, &mut rng).unwrap();
+    action::apply(Currency::Annulment.into(), &s.pool, &mut it, &mut rng).ok();
+    if action::apply(Action::Bench(0), &s.pool, &mut it, &mut rng).is_ok() {
+        assert!(action::check(Action::Essence(0), &s.pool, &it).is_err(), "essence on a meta-crafted item");
+    }
+}
+
+#[test]
+#[allow(clippy::needless_range_loop)] // indexes three weight tables by pool mod
+fn fossil_weights_follow_craft_of_exile() {
+    let Some(db) = db() else { return };
+    let s = strat_with(&db, &["fossil:Pristine", "fossil:Serrated+Aetheric", "fossil:Sanctified"]);
+    let w = &s.pool.fossil_slots;
+    let has = |pm: usize, tag: &str| {
+        let t = db.tags.get(tag).unwrap();
+        db.mods[s.pool.mods[pm].def as usize].implicit_tags.contains(&t)
+    };
+    for pm in 0..s.pool.mods.len() {
+        // Pristine: life x10, defences x0.
+        let want = if has(pm, "defences") { 0.0 } else if has(pm, "life") { 10.0 } else { 1.0 };
+        assert!((w[0][pm] - want).abs() < 1e-9, "Pristine on {}", s.pool.def(&db, pm as u16).id);
+        // Serrated + Aetheric: positives add (attack 10 + caster 10), negatives multiply (0.15 each).
+        let (a, c) = (has(pm, "attack"), has(pm, "caster"));
+        let pos = 10.0 * a as u8 as f64 + 10.0 * c as u8 as f64;
+        let mut want = if pos > 0.0 { pos } else { 1.0 };
+        if a {
+            want *= 0.15;
+        }
+        if c {
+            want *= 0.15;
+        }
+        assert!((w[1][pm] - want).abs() < 1e-9);
+        // Sanctified: w * (1 + (level - 40) / 100).
+        let lvl = s.pool.mods[pm].level as f64;
+        assert!((w[2][pm] - (1.0 + (lvl - 40.0) / 100.0).max(0.0)).abs() < 1e-9);
+    }
+    assert_eq!(s.action_name(Action::Fossil(1)), "fossil:Aetheric+Serrated");
+    assert!(Strategy::from_json(&db, r#"{"item":{"base":"Two-Stone Ring","ilvl":84},"start":"a","states":{"a":{"do":["fossil:Glyphic"],"transitions":[{"goto":"a"}]}}}"#).is_err());
+}
