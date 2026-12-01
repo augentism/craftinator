@@ -87,18 +87,33 @@ simulator:
 | action name | what it does |
 | --- | --- |
 | `harvest_reforge_<type>` | Reforge with at least one `<type>` mod: remove non-fractured mods, roll one `<type>` mod, then the usual mod count. Magic stays magic, rare stays rare. |
-| `harvest_reforge_plus_<type>` | As above, and `<type>` mods are 10× as likely for the remaining rolls. |
-| `harvest_reforge_keep_prefixes` / `_keep_suffixes` | Keep one side, reroll the other up to the usual mod count. |
 | `harvest_reforge_more_likely` / `_less_likely` | Keep the mod count (rares: at least 4, or 3 on 2/2 items). Mod types the item had are 10× / 0.1× as likely. |
 | `harvest_<from>_to_<to>` (fire/cold/lightning) | Change a resistance mod to another element, same tier. |
-| `harvest_high_tier_normal_to_magic_1` / `_2`, `harvest_high_tier_magic_to_rare_2` / `_3` / `_4` | Add mods only from the best half of each mod's tiers available at the item level. |
+| `harvest_augment_<type>` | Add a `<type>` mod, then remove another random mod. Non-influenced items only. Costs Sacred Lifeforce. Types: attack, caster, chaos, cold, critical, defences, fire, life, lightning, physical, speed. |
+| *legacy:* `harvest_reforge_plus_<type>` | Reforge, and `<type>` mods are 10× as likely for the remaining rolls. |
+| *legacy:* `harvest_reforge_keep_prefixes` / `_keep_suffixes` | Keep one side, reroll the other up to the usual mod count. |
+| *legacy:* `harvest_high_tier_normal_to_magic_1` / `_2`, `harvest_high_tier_magic_to_rare_2` / `_3` / `_4` | Add mods only from the best half of each mod's tiers available at the item level. |
 
 `<type>` is one of: `attack`, `attribute`, `caster`, `chaos`, `cold`, `critical`, `defences`,
 `drop`, `elemental`, `fire`, `life`, `lightning`, `mana`, `minion`, `physical`, `speed`. These
 are the game's own mod tags (RePoE `implicit_tags`).
 
-Harvest crafts are priced under their action names; poe.ninja doesn't list them. EV (`ev` /
-Calculate EV) doesn't model harvest yet; use simulation.
+**Legacy** crafts aren't in the game's current harvest craft list, but Craft of Exile still
+simulates them, so they're kept, grouped as legacy in the UI. Their prices have to be entered
+by hand.
+
+**Prices.** The **↻ poe.ninja** button also fetches:
+
+- the four lifeforce prices (Wild / Vivid / Primal / Sacred), from the same poe.ninja response
+  as the orbs;
+- each craft's lifeforce cost, from the game's `HarvestCraftOptions` table as exported by
+  poewiki (cargo table `harvest_crafting_options`). RePoE doesn't export that table.
+
+A craft's chaos price = Σ (lifeforce amount × lifeforce price). For example, Reforge Life =
+75 Wild, and Augment Life = 17,500 Wild + 1 Sacred. Hover a harvest price field for the
+breakdown.
+
+EV (`ev` / Calculate EV) doesn't model harvest yet; use simulation.
 
 ## Item spec
 

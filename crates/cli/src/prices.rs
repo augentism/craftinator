@@ -4,6 +4,7 @@
 //! (e.g. `~/.local/share/craftinator/poe-ninja-prices.json`).
 
 use anyhow::{anyhow, bail, Context, Result};
+use craft_engine::action::{Action, Element, Harvest, HarvestType, AUGMENT_TYPES};
 use craft_engine::currency::Currency;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
@@ -35,6 +36,73 @@ fn ninja_name(c: Currency) -> &'static str {
         Currency::Annulment => "Orb of Annulment",
         Currency::Divine => "Divine Orb",
     }
+}
+
+/// (key, poe.ninja name) of each lifeforce colour.
+const LIFEFORCE: [(&str, &str); 4] = [
+    ("wild", "Wild Crystallised Lifeforce"),
+    ("vivid", "Vivid Crystallised Lifeforce"),
+    ("primal", "Primal Crystallised Lifeforce"),
+    ("sacred", "Sacred Crystallised Lifeforce"),
+];
+
+/// The game's harvest craft costs, exported by poewiki (cargo table
+/// `harvest_crafting_options`, from HarvestCraftOptions.dat).
+const WIKI_HARVEST_URL: &str = "https://www.poewiki.net/w/api.php?action=cargoquery\
+    &tables=harvest_crafting_options&fields=id,cost_wild,cost_vivid,cost_primal,cost_sacred&limit=500&format=json";
+
+/// Map a HarvestCraftOptions id (e.g. `ReforgeLife`, `ChangeFireToColdResist`,
+/// `AugmentSpell`) to our action.
+fn wiki_action(id: &str) -> Option<Action> {
+    let ty = |s: &str| -> Option<HarvestType> {
+        let s = if s == "Spell" { "caster" } else { s };
+        HarvestType::ALL.into_iter().find(|t| t.key().eq_ignore_ascii_case(s))
+    };
+    let elem = |s: &str| Element::ALL.into_iter().find(|e| format!("{e:?}") == s);
+    let h = match id {
+        "ReforgeMoreLikely" => Harvest::MoreLikely,
+        "ReforgeLessLikely" => Harvest::LessLikely,
+        _ => {
+            if let Some(rest) = id.strip_prefix("Reforge") {
+                Harvest::Reforge(ty(rest)?)
+            } else if let Some(rest) = id.strip_prefix("Augment") {
+                let t = ty(rest)?;
+                if !AUGMENT_TYPES.contains(&t) {
+                    return None;
+                }
+                Harvest::Augment(t)
+            } else if let Some(rest) = id.strip_prefix("Change").and_then(|r| r.strip_suffix("Resist")) {
+                let (a, b) = rest.split_once("To")?;
+                Harvest::Resist(elem(a)?, elem(b)?)
+            } else {
+                return None;
+            }
+        }
+    };
+    Some(Action::Harvest(h))
+}
+
+/// Lifeforce cost of every harvest craft we model: action -> {wild, vivid, primal, sacred}.
+fn fetch_harvest_costs() -> Result<Vec<(Action, Value)>> {
+    let data = get_json(WIKI_HARVEST_URL)?;
+    let rows = data["cargoquery"].as_array().ok_or_else(|| anyhow!("unexpected poewiki response"))?;
+    let num = |v: &Value| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).unwrap_or(0.0);
+    let mut out = Vec::new();
+    for r in rows {
+        let t = &r["title"];
+        let Some(action) = t["id"].as_str().and_then(wiki_action) else { continue };
+        let cost = json!({
+            "wild": num(&t["cost wild"]),
+            "vivid": num(&t["cost vivid"]),
+            "primal": num(&t["cost primal"]),
+            "sacred": num(&t["cost sacred"]),
+        });
+        out.push((action, cost));
+    }
+    if out.is_empty() {
+        bail!("poewiki returned no harvest crafts we recognise");
+    }
+    Ok(out)
 }
 
 fn get_json(url: &str) -> Result<Value> {
@@ -135,6 +203,39 @@ impl PriceStore {
                 _ => missing.push(c.name()),
             }
         }
+        // Harvest: lifeforce prices from the same poe.ninja response, craft costs
+        // (lifeforce per craft) from the game's HarvestCraftOptions table via poewiki.
+        let price_of = |name: &str| id_by_name.get(name).and_then(|id| value_by_id.get(id)).copied();
+        let mut lifeforce = Map::new();
+        for (key, name) in LIFEFORCE {
+            if let Some(v) = price_of(name) {
+                lifeforce.insert(key.to_string(), json!(v));
+            }
+        }
+        let mut warnings: Vec<String> = Vec::new();
+        let mut harvest_costs = Map::new();
+        match fetch_harvest_costs() {
+            Ok(costs) => {
+                for (action, cost) in costs {
+                    let mut chaos = 0.0;
+                    let mut complete = true;
+                    for (key, _) in LIFEFORCE {
+                        let n = cost[key].as_f64().unwrap_or(0.0);
+                        if n > 0.0 {
+                            match lifeforce.get(key).and_then(|v| v.as_f64()) {
+                                Some(p) => chaos += n * p,
+                                None => complete = false,
+                            }
+                        }
+                    }
+                    if complete && chaos > 0.0 {
+                        prices.insert(action.name(), json!(chaos));
+                    }
+                    harvest_costs.insert(action.name(), cost);
+                }
+            }
+            Err(e) => warnings.push(format!("harvest craft costs unavailable: {e:#}")),
+        }
         let divine = prices
             .get("divine")
             .and_then(|v| v.as_f64())
@@ -148,6 +249,9 @@ impl PriceStore {
             "divine_chaos": divine,
             "prices": prices,
             "missing": missing,
+            "lifeforce": lifeforce,
+            "harvest_costs": harvest_costs,
+            "warnings": warnings,
         });
 
         if let Some(dir) = self.path.parent() {
@@ -175,5 +279,23 @@ mod tests {
         for c in Currency::ALL {
             assert!(!ninja_name(c).is_empty());
         }
+    }
+}
+
+#[cfg(test)]
+mod harvest_tests {
+    use super::*;
+
+    #[test]
+    fn maps_wiki_ids() {
+        let n = |id: &str| wiki_action(id).map(|a| a.name());
+        assert_eq!(n("ReforgeLife").as_deref(), Some("harvest_reforge_life"));
+        assert_eq!(n("ReforgeSpell").as_deref(), Some("harvest_reforge_caster"));
+        assert_eq!(n("ReforgeDefences").as_deref(), Some("harvest_reforge_defences"));
+        assert_eq!(n("ReforgeMoreLikely").as_deref(), Some("harvest_reforge_more_likely"));
+        assert_eq!(n("ChangeColdToFireResist").as_deref(), Some("harvest_cold_to_fire"));
+        assert_eq!(n("AugmentSpell").as_deref(), Some("harvest_augment_caster"));
+        assert_eq!(n("ReforgeSupportGemRespectColour"), None);
+        assert_eq!(n("RerollFossils"), None);
     }
 }

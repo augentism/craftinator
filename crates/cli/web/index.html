@@ -202,7 +202,7 @@ textarea.io { width: 100%; height: 50vh; font: 12px ui-monospace, monospace; }
       <div id="ninjaStatus" class="muted small" style="margin-bottom:6px"></div>
       <div class="row"><label>1 div =</label><input type="number" id="divRate" step="any" min="0" style="width:90px"><span class="muted">chaos</span></div>
       <div class="grid2" id="prices"></div>
-      <div class="muted small" style="margin-top:4px">Empty fields use poe.ninja prices; type a value to override it for this strategy.</div>
+      <div class="muted small" style="margin-top:4px">Empty fields use market prices (orbs and lifeforce from poe.ninja; harvest crafts priced from their lifeforce cost). Type a value to override it for this strategy.</div>
     </section>
     <section>
       <h2>Simulate</h2>
@@ -414,18 +414,31 @@ function effectivePrices() {
   }
   return out;
 }
+/** Where a default price comes from, for tooltips. */
+function priceSource(c) {
+  const ninja = NINJA && NINJA.prices[c];
+  const cost = NINJA && NINJA.harvest_costs && NINJA.harvest_costs[c];
+  if (cost) {
+    const parts = ["wild", "vivid", "primal", "sacred"].filter((k) => cost[k] > 0)
+      .map((k) => `${cost[k].toLocaleString()} ${k} (${sig4((NINJA.lifeforce || {})[k] || 0)}c each)`);
+    return `Harvest craft: ${parts.join(" + ")} = ${ninja ? sig4(ninja) : "?"}c (lifeforce from poe.ninja, costs from poewiki)`;
+  }
+  if (ninja) return `poe.ninja: ${sig4(ninja)} chaos`;
+  if (isHarvest(c)) return "Not in the game's current harvest craft list (legacy): enter a price";
+  return "";
+}
+
 function renderPrices() {
   const pr = $("#prices"); pr.innerHTML = "";
   for (const c of priceKeys()) {
     const ninja = NINJA && NINJA.prices[c];
     const own = S.prices[c];
-    pr.append(h("label", { title: ninja ? `poe.ninja: ${sig4(ninja)} chaos` : isHarvest(c) ? "Harvest craft: enter its price (poe.ninja doesn't list these)" : "" },
-      actionLabel(c)),
+    pr.append(h("label", { title: priceSource(c) }, actionLabel(c)),
       h("input", { type: "number", step: "any", min: 0,
         class: own != null ? "override" : null,
         value: own != null ? sig4(toUnit(own)) : "",
         placeholder: ninja ? String(sig4(toUnit(ninja))) : "",
-        title: own != null ? "Your price for this strategy (clear to use poe.ninja)" : ninja ? "poe.ninja price" : "",
+        title: own != null ? "Your price for this strategy (clear to use poe.ninja)" : priceSource(c),
         oninput: (e) => {
           const v = num(e.target.value);
           if (v) S.prices[c] = fromUnit(v); else delete S.prices[c];
@@ -440,6 +453,7 @@ function renderPrices() {
   if (NINJA) {
     st.textContent = `poe.ninja · ${NINJA.league} · ${timeAgo(NINJA.fetched_at)} · 1 div = ${sig4(NINJA.divine_chaos)}c`;
     st.title = NINJA.path || "";
+    for (const w of NINJA.warnings || []) st.append(h("div", { class: "warn" }, w));
   } else st.textContent = "No poe.ninja prices yet. Press ↻ to fetch them.";
   if (UNIT === "div" && !divRate()) st.append(h("div", { class: "warn" }, "Set a divine rate (or fetch poe.ninja) to show divine costs."));
   const sel = $("#ninjaLeague");

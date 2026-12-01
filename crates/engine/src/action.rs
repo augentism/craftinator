@@ -11,7 +11,9 @@
 //!   2/2 items); mod types the item had are 10x / 0.1x as likely.
 //! * **Resistance swaps**: a fire/cold/lightning resistance mod becomes the
 //!   same tier of another element.
-//! * **High-tier**: add mods only from the best half of each mod's tiers
+//! * **Augment [type]**: add a mod of the type, then remove another random mod
+//!   (non-influenced items only).
+//! * **High-tier** (legacy): add mods only from the best half of each mod's tiers
 //!   available at the item level (normal → magic with 1 or 2 mods, magic →
 //!   rare adding 2, 3 or 4 mods).
 
@@ -160,7 +162,32 @@ pub enum Harvest {
     LessLikely,
     Resist(Element, Element),
     HighTier(HighTier),
+    /// Add a mod of the type, then remove another random mod (non-influenced items).
+    Augment(HarvestType),
 }
+
+impl Harvest {
+    /// Crafts that aren't in the game's current harvest craft list
+    /// (HarvestCraftOptions via poewiki); kept because Craft of Exile simulates them.
+    pub fn is_legacy(self) -> bool {
+        matches!(self, Harvest::ReforgePlus(_) | Harvest::KeepPrefixes | Harvest::KeepSuffixes | Harvest::HighTier(_))
+    }
+}
+
+/// Types that have an Augment craft in the game.
+pub const AUGMENT_TYPES: [HarvestType; 11] = [
+    HarvestType::Attack,
+    HarvestType::Caster,
+    HarvestType::Chaos,
+    HarvestType::Cold,
+    HarvestType::Critical,
+    HarvestType::Defences,
+    HarvestType::Fire,
+    HarvestType::Life,
+    HarvestType::Lightning,
+    HarvestType::Physical,
+    HarvestType::Speed,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Action {
@@ -169,7 +196,7 @@ pub enum Action {
 }
 
 /// Number of distinct actions (orbs + harvest crafts): size of usage/price arrays.
-pub const N_ACTIONS: usize = N_CURRENCY + 16 + 16 + 4 + 6 + 5;
+pub const N_ACTIONS: usize = N_CURRENCY + 16 + 16 + 4 + 6 + 5 + AUGMENT_TYPES.len();
 
 const RESIST_PAIRS: [(Element, Element); 6] = [
     (Element::Fire, Element::Cold),
@@ -195,6 +222,9 @@ impl Action {
                         Harvest::LessLikely => 35,
                         Harvest::Resist(a, b) => 36 + RESIST_PAIRS.iter().position(|p| *p == (a, b)).unwrap(),
                         Harvest::HighTier(t) => 42 + t as usize,
+                        Harvest::Augment(t) => {
+                            47 + AUGMENT_TYPES.iter().position(|x| *x == t).expect("type has an Augment craft")
+                        }
                     }
             }
         }
@@ -216,7 +246,8 @@ impl Action {
                 let (a, b) = RESIST_PAIRS[k - 36];
                 Harvest::Resist(a, b)
             }
-            _ => Harvest::HighTier(HighTier::ALL[k - 42]),
+            42..=46 => Harvest::HighTier(HighTier::ALL[k - 42]),
+            _ => Harvest::Augment(AUGMENT_TYPES[k - 47]),
         })
     }
 
@@ -247,6 +278,7 @@ impl Action {
                     HighTier::MagicRare3 => "harvest_high_tier_magic_to_rare_3".into(),
                     HighTier::MagicRare4 => "harvest_high_tier_magic_to_rare_4".into(),
                 },
+                Harvest::Augment(t) => format!("harvest_augment_{}", t.key()),
             },
         }
     }
@@ -274,6 +306,7 @@ impl Action {
                     .to_lowercase()
                     .replacen("high-tier", "High-tier", 1)
                 }
+                Harvest::Augment(t) => format!("Augment {} (add, remove another)", t.label()),
             },
         }
     }
@@ -283,10 +316,10 @@ impl Action {
         match self {
             Action::Orb(_) => "Currency",
             Action::Harvest(Harvest::Reforge(_)) => "Harvest: Reforge",
-            Action::Harvest(Harvest::ReforgePlus(_)) => "Harvest: Reforge+ (type more common)",
+            Action::Harvest(Harvest::MoreLikely | Harvest::LessLikely) => "Harvest: Reforge more/less likely",
             Action::Harvest(Harvest::Resist(..)) => "Harvest: change resistance",
-            Action::Harvest(Harvest::HighTier(_)) => "Harvest: high-tier",
-            Action::Harvest(_) => "Harvest: other reforges",
+            Action::Harvest(Harvest::Augment(_)) => "Harvest: Augment (needs Sacred Lifeforce)",
+            Action::Harvest(_) => "Harvest: legacy (not in current game data)",
         }
     }
 }
@@ -443,6 +476,24 @@ pub fn apply(a: Action, pool: &Pool, item: &mut Item, rng: &mut Rng) -> ApplyRes
             for m in mods {
                 it.push(pool, m);
             }
+            *item = it;
+        }
+        Harvest::Augment(t) => {
+            if !pool.influences.is_empty() {
+                return Err("augment needs a non-influenced item");
+            }
+            let before = item.len();
+            let mut it = *item;
+            if !add_random_mod_weighted(pool, &mut it, rng, |i| (pool.mods[i].htags & t.bit() != 0) as u8 as f64) {
+                return Err("no room for a mod of that type");
+            }
+            // Remove another random non-fractured mod (not the one just added).
+            let removable: Vec<usize> = (0..before).filter(|&k| !it.mods()[k].fractured).collect();
+            if removable.is_empty() {
+                return Err("no other mod to remove");
+            }
+            let k = removable[rng.below(removable.len() as u64) as usize];
+            it.remove_at(k, pool);
             *item = it;
         }
         Harvest::HighTier(t) => {
