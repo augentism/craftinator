@@ -1,114 +1,18 @@
 {
-  "item": {
-    "base": "Two-Stone Ring",
-    "ilvl": 84
-  },
-  "prices": {
-    "alchemy": 0.2,
-    "chaos": 1
-  },
-  "defs": {
-    "life": {
-      "has": {
-        "type": "IncreasedLife",
-        "values": {
-          "base_maximum_life": {
-            "min": 60
-          }
-        }
-      }
-    },
-    "fire": {
-      "has": {
-        "type": "FireResistance",
-        "tier": {
-          "max": 2
-        }
-      }
-    },
-    "cold": {
-      "has": {
-        "type": "ColdResistance",
-        "tier": {
-          "max": 2
-        }
-      }
-    },
-    "light": {
-      "has": {
-        "type": "LightningResistance",
-        "tier": {
-          "max": 2
-        }
-      }
-    },
-    "done": {
-      "all": [
-        {
-          "ref": "life"
-        },
-        {
-          "count": {
-            "min": 2,
-            "of": [
-              {
-                "ref": "fire"
-              },
-              {
-                "ref": "cold"
-              },
-              {
-                "ref": "light"
-              }
-            ]
-          }
-        }
-      ]
-    }
-  },
+  "item": { "base": "Two-Stone Ring", "ilvl": 84, "rarity": "normal" },
+  "prices": { "alchemy": 0.2, "chaos": 1 },
   "start": "alch",
   "max_steps": 1000000,
   "states": {
-    "alch": {
-      "do": [
-        "alchemy"
-      ],
-      "transitions": [
-        {
-          "if": {
-            "ref": "done"
-          },
-          "goto": "success"
-        },
-        {
-          "goto": "chaos"
-        }
-      ]
-    },
-    "chaos": {
-      "do": [
-        "chaos"
-      ],
-      "transitions": [
-        {
-          "if": {
-            "ref": "done"
-          },
-          "goto": "success"
-        },
-        {
-          "goto": "chaos"
-        }
-      ]
-    },
-    "success": {
-      "outcome": "success"
-    }
+    "alch": { "do": ["alchemy"], "transitions": [ { "if": { "all": [ { "has": { "type": "IncreasedLife", "affix": "prefix", "values": { "base_maximum_life": { "min": 60 } } } }, { "count": { "min": 2, "of": [ { "has": { "type": "FireResistance", "affix": "suffix", "tier": { "max": 2 } } }, { "has": { "type": "ColdResistance", "affix": "suffix", "tier": { "max": 2 } } }, { "has": { "type": "LightningResistance", "affix": "suffix", "tier": { "max": 2 } } } ] } } ] }, "goto": "done" }, { "goto": "chaos" } ] },
+    "chaos": { "do": ["chaos"], "transitions": [ { "if": { "all": [ { "has": { "type": "IncreasedLife", "affix": "prefix", "values": { "base_maximum_life": { "min": 60 } } } }, { "count": { "min": 2, "of": [ { "has": { "type": "FireResistance", "affix": "suffix", "tier": { "max": 2 } } }, { "has": { "type": "ColdResistance", "affix": "suffix", "tier": { "max": 2 } } }, { "has": { "type": "LightningResistance", "affix": "suffix", "tier": { "max": 2 } } } ] } } ] }, "goto": "done" }, { "goto": "chaos" } ] },
+    "done": { "outcome": "success" }
   },
   "ui": {
     "template": {
       "title": "Ring: chaos spam",
-      "description": "Alch once, then chaos until the ring has life (60+) and two T1/T2 elemental resistances."
-    }
+      "description": "Alch once, then chaos until the ring has 60+ life and at least two T1/T2 elemental resistances."
+    },
+    "pos": { "alch": [30, 60], "chaos": [460, 60], "done": [890, 80] }
   }
 }

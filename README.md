@@ -7,7 +7,7 @@ nix develop                       # rust toolchain (or use your own cargo)
 cargo build --release
 ./target/release/craftinator mods --base "Hubris Circlet" --ilvl 86 --filter life
 ./target/release/craftinator calc examples/calc-circlet-chaos.json --verify 10000000
-./target/release/craftinator sim  examples/alt-regal-circlet.json --runs 1000000
+./target/release/craftinator sim  examples/helmet-alt-regal.json --runs 1000000
 ```
 
 ## Data
@@ -44,7 +44,7 @@ Update with `git -C repoe pull`. Override the location with `--data DIR` or `CRA
 files:
 
 - **Templates…** offers starter strategies: flask alt+aug, flask alt spam, helmet
-  alt/aug/regal, ring chaos spam, and ring alch & scour. They are the `examples/*.json` files
+  alt-regal (scour on miss), ring chaos spam, and ring alch & scour. They are the `examples/*.json` files
   that have a `ui.template` title and description, compiled into the binary; add one to the
   list in `crates/cli/src/serve.rs` to ship another.
 - Drag nodes by their header.
@@ -106,21 +106,35 @@ A strategy is a state machine where each state **acts first, then routes on the 
 2. The resulting item is checked against the state's `transitions`, top to bottom. The
    first one whose `if` holds (no `if` means always) sends the item to its `goto` state.
 
-A state with no `do` is a pure check node, which lets several action states share
-routing logic. A state with an `outcome` ends the run.
+Name each state after its action, and use its routes to decide what to do with that action's
+result. A state with an `outcome` ends the run. A state with no `do` is a pure check node;
+it's rarely needed.
 
 ```json
 "states": {
-  "transmute": { "do": ["transmutation"], "transitions": [{ "goto": "check" }] },
-  "alt":       { "do": ["alteration"],    "transitions": [{ "goto": "check" }] },
-  "aug":       { "do": ["augmentation"],  "transitions": [{ "goto": "check" }] },
-  "check": { "transitions": [
-    { "if": { "ref": "both" }, "goto": "done" },
-    { "if": { "all": [{ "ref": "prefix" }, { "open_suffixes": { "min": 1 } }] }, "goto": "aug" },
-    { "goto": "alt" } ] },
+  "alt": {
+    "do": ["alteration"],
+    "transitions": [
+      { "if": { "all": [PREFIX, SUFFIX] }, "goto": "done" },
+      { "if": { "all": [{ "any": [PREFIX, SUFFIX] }, { "open_affixes": { "min": 1 } }] }, "goto": "aug" },
+      { "goto": "alt" }
+    ]
+  },
+  "aug": {
+    "do": ["augmentation"],
+    "transitions": [
+      { "if": { "all": [PREFIX, SUFFIX] }, "goto": "done" },
+      { "goto": "alt" }
+    ]
+  },
   "done": { "outcome": "success" }
 }
 ```
+
+Here `PREFIX` and `SUFFIX` stand for mod conditions such as
+`{ "has": { "type": "FlaskEffectReducedDuration", "affix": "prefix", "tier": { "max": 1 } } }`.
+See `examples/flask-alt-aug.json` for the full file. Named conditions (`"defs"` +
+`{"ref": …}`) work in files and the CLI, but the UI editor can't edit them yet.
 
 - Any number of states can lead into a state, and a state can lead to any number of states.
 - Several states can share an outcome name.

@@ -1,24 +1,18 @@
 {
-  "item": { "base": "Two-Stone Ring", "ilvl": 84 },
+  "item": { "base": "Two-Stone Ring", "ilvl": 84, "rarity": "normal" },
   "prices": { "alchemy": 0.2, "scouring": 0.3 },
-  "defs": {
-    "life": { "has": { "type": "IncreasedLife", "values": { "base_maximum_life": { "min": 60 } } } },
-    "fire":  { "has": { "type": "FireResistance", "tier": { "max": 2 } } },
-    "cold":  { "has": { "type": "ColdResistance", "tier": { "max": 2 } } },
-    "light": { "has": { "type": "LightningResistance", "tier": { "max": 2 } } },
-    "done": { "all": [ { "ref": "life" }, { "count": { "min": 2, "of": [ { "ref": "fire" }, { "ref": "cold" }, { "ref": "light" } ] } } ] }
-  },
   "start": "alch",
   "max_steps": 1000000,
   "states": {
-    "alch":  { "do": ["alchemy"], "transitions": [ { "if": { "ref": "done" }, "goto": "success" }, { "goto": "scour" } ] },
+    "alch": { "do": ["alchemy"], "transitions": [ { "if": { "all": [ { "has": { "type": "IncreasedLife", "affix": "prefix", "values": { "base_maximum_life": { "min": 60 } } } }, { "count": { "min": 2, "of": [ { "has": { "type": "FireResistance", "affix": "suffix", "tier": { "max": 2 } } }, { "has": { "type": "ColdResistance", "affix": "suffix", "tier": { "max": 2 } } }, { "has": { "type": "LightningResistance", "affix": "suffix", "tier": { "max": 2 } } } ] } } ] }, "goto": "done" }, { "goto": "scour" } ] },
     "scour": { "do": ["scouring"], "transitions": [ { "goto": "alch" } ] },
-    "success": { "outcome": "success" }
+    "done": { "outcome": "success" }
   },
   "ui": {
     "template": {
       "title": "Ring: alch & scour",
-      "description": "Alchemy, and if it misses, scour and alch again. Same target as the chaos-spam template, so you can compare which is cheaper at current prices."
-    }
+      "description": "Same target as the chaos-spam template, rolled with alch + scour instead. Run both to see which method is cheaper at your prices."
+    },
+    "pos": { "alch": [30, 60], "scour": [30, 330], "done": [460, 80] }
   }
 }

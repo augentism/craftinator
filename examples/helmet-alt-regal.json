@@ -1,0 +1,35 @@
+{
+  "item": { "base": "Hubris Circlet", "ilvl": 86, "rarity": "normal" },
+  "prices": { "transmutation": 0.05, "alteration": 0.1, "augmentation": 0.05, "regal": 0.4, "scouring": 0.3 },
+  "start": "transmute",
+  "max_steps": 1000000,
+  "states": {
+    "transmute": { "do": ["transmutation"], "transitions": [
+        { "if": { "all": [{ "has": { "type": "LocalEnergyShieldPercent", "affix": "prefix", "tier": { "max": 2 } } }, { "open_suffixes": { "min": 1 } }] }, "goto": "aug" },
+        { "if": { "has": { "type": "LocalEnergyShieldPercent", "affix": "prefix", "tier": { "max": 2 } } }, "goto": "regal" },
+        { "goto": "alt" }
+      ] },
+    "alt": { "do": ["alteration"], "transitions": [
+        { "if": { "all": [{ "has": { "type": "LocalEnergyShieldPercent", "affix": "prefix", "tier": { "max": 2 } } }, { "open_suffixes": { "min": 1 } }] }, "goto": "aug" },
+        { "if": { "has": { "type": "LocalEnergyShieldPercent", "affix": "prefix", "tier": { "max": 2 } } }, "goto": "regal" },
+        { "goto": "alt" }
+      ] },
+    "aug": { "do": ["augmentation"], "transitions": [ { "goto": "regal" } ] },
+    "regal": {
+      "do": ["regal"],
+      "transitions": [
+        { "if": { "all": [{ "has": { "type": "LocalEnergyShieldPercent", "affix": "prefix", "tier": { "max": 2 } } }, { "any": [ { "has": { "type": "IncreasedLife", "affix": "prefix", "tier": { "max": 3 } } }, { "has": { "affix": "suffix", "text": "resistance", "tier": { "max": 2 } } } ] }] }, "goto": "done" },
+        { "goto": "scour" }
+      ]
+    },
+    "scour": { "do": ["scouring"], "transitions": [ { "goto": "transmute" } ] },
+    "done": { "outcome": "success" }
+  },
+  "ui": {
+    "template": {
+      "title": "Helmet: alt-regal, scour on miss",
+      "description": "Alt a Hubris Circlet until it has T1/T2 % energy shield, augment if the suffix is open, then regal. Keep it if the item also has T1–T3 life or a T1/T2 resistance; otherwise scour and start over."
+    },
+    "pos": { "transmute": [30, 60], "alt": [460, 60], "aug": [460, 400], "regal": [890, 230], "scour": [890, 500], "done": [1320, 250] }
+  }
+}

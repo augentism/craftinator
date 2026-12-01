@@ -17,7 +17,7 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
 pub const TEMPLATES: [(&str, &str); 5] = [
     ("flask-alt-aug", include_str!("../../../examples/flask-alt-aug.json")),
     ("flask-alt-spam", include_str!("../../../examples/flask-alt-spam.json")),
-    ("alt-regal-circlet", include_str!("../../../examples/alt-regal-circlet.json")),
+    ("helmet-alt-regal", include_str!("../../../examples/helmet-alt-regal.json")),
     ("chaos-spam-ring", include_str!("../../../examples/chaos-spam-ring.json")),
     ("alch-scour-ring", include_str!("../../../examples/alch-scour-ring.json")),
 ];

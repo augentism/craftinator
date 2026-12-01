@@ -4,19 +4,27 @@
   "start": "transmute",
   "max_steps": 1000000,
   "states": {
-    "transmute": { "do": ["transmutation"], "transitions": [
-      { "if": { "has": { "type": "FlaskUtilityIncreasedDuration", "affix": "prefix", "tier": { "max": 1 } } }, "goto": "done" },
-      { "goto": "alt" } ] },
-    "alt": { "do": ["alteration"], "transitions": [
-      { "if": { "has": { "type": "FlaskUtilityIncreasedDuration", "affix": "prefix", "tier": { "max": 1 } } }, "goto": "done" },
-      { "goto": "alt" } ] },
+    "transmute": {
+      "do": ["transmutation"],
+      "transitions": [
+        { "if": { "has": { "type": "FlaskUtilityIncreasedDuration", "affix": "prefix", "tier": { "max": 1 } } }, "goto": "done" },
+        { "goto": "alt" }
+      ]
+    },
+    "alt": {
+      "do": ["alteration"],
+      "transitions": [
+        { "if": { "has": { "type": "FlaskUtilityIncreasedDuration", "affix": "prefix", "tier": { "max": 1 } } }, "goto": "done" },
+        { "goto": "alt" }
+      ]
+    },
     "done": { "outcome": "success" }
   },
   "ui": {
     "template": {
       "title": "Flask: alt spam for one mod",
-      "description": "The simplest loop: transmute, then alt until one specific mod (T1 increased duration) appears. A good starting point for a single-target craft."
+      "description": "Transmute, then alt until the flask has T1 increased duration. Each state checks its own result: hit → done, miss → alt again."
     },
-    "pos": { "transmute": [30, 60], "alt": [30, 300], "done": [480, 180] }
+    "pos": { "transmute": [30, 60], "alt": [460, 60], "done": [890, 80] }
   }
 }
