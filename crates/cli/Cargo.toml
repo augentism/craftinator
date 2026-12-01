@@ -1,0 +1,16 @@
+[package]
+name = "craftinator"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+rayon.workspace = true
+tiny_http = "0.12"
+dirs = "6"
+craft-data.workspace = true
+craft-engine.workspace = true
+craft-sim.workspace = true

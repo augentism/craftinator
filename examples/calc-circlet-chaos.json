@@ -1,0 +1,16 @@
+{
+  "item": { "base": "Hubris Circlet", "ilvl": 86, "rarity": "rare" },
+  "action": "chaos",
+  "defs": {
+    "res": { "count": { "min": 2, "of": [
+      { "has": { "type": "FireResistance", "tier": { "max": 2 } } },
+      { "has": { "type": "ColdResistance", "tier": { "max": 2 } } },
+      { "has": { "type": "LightningResistance", "tier": { "max": 2 } } }
+    ] } }
+  },
+  "target": { "all": [
+    { "has": { "type": "LocalEnergyShieldPercent", "tier": { "max": 2 } } },
+    { "ref": "res" }
+  ] },
+  "prices": { "chaos": 1 }
+}

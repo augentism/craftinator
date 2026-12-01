@@ -1,0 +1,11 @@
+[package]
+name = "craft-engine"
+version.workspace = true
+edition.workspace = true
+
+# No I/O, no threads: this crate must stay WASM-compatible for the future UI.
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+craft-data.workspace = true

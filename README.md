@@ -1,0 +1,187 @@
+# craftinator
+
+Fast, multi-threaded Path of Exile 1 crafting simulator and odds calculator.
+
+```
+nix develop                       # rust toolchain (or use your own cargo)
+cargo build --release
+./target/release/craftinator mods --base "Hubris Circlet" --ilvl 86 --filter life
+./target/release/craftinator calc examples/calc-circlet-chaos.json --verify 10000000
+./target/release/craftinator sim  examples/alt-regal-circlet.json --runs 1000000
+```
+
+## Data
+
+Game data comes from the RePoE exports at
+[repoe-fork.github.io](https://github.com/repoe-fork/repoe-fork.github.io). That repo is
+about 2.5 GB, so clone only the files we need:
+
+```
+git clone --depth 1 --filter=blob:none --no-checkout https://github.com/repoe-fork/repoe-fork.github.io repoe
+cd repoe
+git sparse-checkout set --no-cone /data/mods.json /data/base_items.json /data/item_classes.json \
+  /data/mod_types.json /data/tags.json /data/stats.json /data/essences.json /data/fossils.json \
+  /data/crafting_bench_options.json /version.txt
+git checkout
+```
+
+Update with `git -C repoe pull`. Override the location with `--data DIR` or `CRAFTINATOR_DATA`.
+
+## Commands
+
+| command | what it does |
+| --- | --- |
+| `bases <text>` | search base items |
+| `mods --base B [--ilvl N] [--influence shaper,elder] [--filter text]` | the mod pool with tiers, weights and per-pick odds; use it to find `type`/`id` names |
+| `calc FILE [--verify N]` | exact odds that one currency application hits a target; `--verify` cross-checks with N Monte Carlo trials |
+| `sim FILE [--runs N] [--seed S] [--threads T]` | Monte Carlo of a whole strategy; same seed gives the same result on any thread count |
+| `serve [--addr 127.0.0.1:7878]` | web UI: flowchart strategy editor with affix autocomplete; runs sims on all cores |
+| `coe-import FILE [-o OUT]` | convert a Craft of Exile simulator export into a strategy file |
+
+## Web UI
+
+`craftinator serve`, then open http://127.0.0.1:7878. It is a flowchart editor for strategy
+files:
+
+- Drag nodes by their header.
+- Click a transition's IF box to edit its condition. Mod pickers search the current base's
+  affix pool.
+- Import and Export use the same JSON format as `craftinator sim`.
+- Name a strategy in the header and press **Save** (or Ctrl+S). Strategies are saved as
+  `<name>.json` in `~/Documents/craftinator/` (created on first use; your OS's Documents
+  folder; override with `serve --strategies-dir DIR` or `CRAFTINATOR_STRATEGIES`).
+  **Open…** browses, filters, opens and deletes saved strategies. Saved files are ordinary
+  strategy files, so `craftinator sim` can run them.
+- Your current work also autosaves to the browser's localStorage. The header shows when
+  there are unsaved changes.
+
+The page is compiled into the binary from `crates/cli/web/index.html`, so rebuild after
+editing it.
+
+## Currencies
+
+`transmutation`, `augmentation`, `alteration`, `regal`, `alchemy`, `chaos`, `exalted`,
+`scouring`, `annulment`, `divine`. Short aliases work too: `trans`, `aug`, `alt`, `alch`,
+`exalt`, `scour`, `annul`, `div`.
+
+## Item spec
+
+```json
+{ "base": "Hubris Circlet", "ilvl": 86, "influences": ["shaper"], "rarity": "normal",
+  "mods": [{ "id": "IncreasedLife9", "fractured": true, "values": [140] }] }
+```
+
+## Conditions
+
+Conditions are used for strategy guards and calc targets. Every object has exactly one key:
+
+| condition | meaning |
+| --- | --- |
+| `{"all": [C...]}` / `{"any": [C...]}` / `{"not": C}` | boolean logic |
+| `{"count": {"of": [C...], "min": 2, "max": 3}}` | how many sub-conditions hold |
+| `{"has": M}` | at least one mod matches M |
+| `{"count_mods": {"match": M, "min": 2}}` | how many mods match M |
+| `{"stat": {"id": "base_maximum_life", "min": 90}}` | stat summed over all mods (sim only) |
+| `{"rarity": "magic"}` | rarity check |
+| `{"prefixes": R}` `{"suffixes": R}` `{"open_prefixes": R}` `{"open_suffixes": R}` `{"open_affixes": R}` `{"total_mods": R}` | affix counts |
+| `{"ref": "name"}` | named condition from `defs` |
+| `{"always": true}` | constant |
+
+A **mod matcher M** has these optional fields. Every field you give must match:
+`id`, `group`, `type`, `affix` (`prefix`/`suffix`), `text` (case-insensitive
+substring), `tier` (R, where 1 is the best tier), `values` (`{"<stat id>": R}`, compared against the rolled values),
+and `fractured` (bool).
+
+**R** is `{"min": x, "max": y}`. Both bounds are inclusive and both are optional.
+
+## Strategy files
+
+A strategy is a state machine where each state **acts first, then routes on the result**:
+
+1. On entering a state, its `do` currencies are applied in order.
+2. The resulting item is checked against the state's `transitions`, top to bottom. The
+   first one whose `if` holds (no `if` means always) sends the item to its `goto` state.
+
+A state with no `do` is a pure check node, which lets several action states share
+routing logic. A state with an `outcome` ends the run.
+
+```json
+"states": {
+  "transmute": { "do": ["transmutation"], "transitions": [{ "goto": "check" }] },
+  "alt":       { "do": ["alteration"],    "transitions": [{ "goto": "check" }] },
+  "aug":       { "do": ["augmentation"],  "transitions": [{ "goto": "check" }] },
+  "check": { "transitions": [
+    { "if": { "ref": "both" }, "goto": "done" },
+    { "if": { "all": [{ "ref": "prefix" }, { "open_suffixes": { "min": 1 } }] }, "goto": "aug" },
+    { "goto": "alt" } ] },
+  "done": { "outcome": "success" }
+}
+```
+
+- Any number of states can lead into a state, and a state can lead to any number of states.
+- Several states can share an outcome name.
+- Runs that get stuck, reach `max_steps`, or use a currency that can't be applied are
+  reported separately, together with the state where it happened.
+
+For each outcome, `sim` reports:
+- its frequency
+- the expected total spend per occurrence of that outcome (total spend across all runs divided by how many runs ended there)
+- cost percentiles and currency usage
+- a sample item
+
+See `examples/`.
+
+## Importing Craft of Exile exports
+
+Run `scripts/fetch-coe-data.sh` once to download Craft of Exile's data file into `coe-data/`.
+It maps Craft of Exile's mod and base ids; re-run it after game patches. Then either:
+
+- paste the export into the UI's **Import JSON** dialog (it's detected automatically), or
+- run `craftinator coe-import export.json -o strategy.json`.
+
+Each Craft of Exile step becomes a state with two routes, win and fail. Mods are matched to
+RePoE by affix, mod group and per-tier item levels. The import notes list every mapping, plus
+anything that could not be translated. Filters follow Craft of Exile's own evaluator:
+
+- A group passes when at least `treshold` (default: all) of its conditions hold.
+- `and` groups must all pass.
+- `or` groups only matter when there is no `and` group.
+- Any other group type fails the step if one of its conditions matches.
+
+Craft of Exile's `restart` maps to our `"@restart"` route target: start over on a fresh base.
+
+Supported so far: basic currency steps, `check` steps, mod tier conditions,
+open/count affix conditions. Not yet: fossils, essences, harvest, bench crafts, value conditions.
+
+## Route statistics
+
+After a simulation, each flowchart line is labelled with the share of exits from its state that
+took it, and how many times it was taken. Hover a label for the exact count and the average per
+run. `sim` prints the same table. Compare these directly to Craft of Exile's per-step pass rates.
+
+## How `calc` works
+
+`calc` enumerates the roll process exactly: the mod count, then weighted picks that
+respect affix caps and mod groups. To keep this tractable, it lumps mods the condition
+can't tell apart. Value thresholds inside `has` matchers are exact. The one
+approximation applies to mods unrelated to the condition: they are pooled per affix,
+and repeated picks from that pool remove their average weight. When that happens the
+output says `[approximate]`; the error is typically well under 1%. Run `--verify` to
+check it against Monte Carlo.
+
+## Assumptions to verify
+
+These live in `crates/engine/src/rules.rs` and can be overridden in any file via `"rules"`:
+
+- Magic items roll 1 or 2 mods with equal odds. This matches Craft of Exile (50.6% one-mod over 3544 alts) but has not been checked in game.
+- Rare items roll 4/5/6 mods with weights 8/3/1.
+- Rare jewels roll 3/4 mods with equal odds.
+
+Scouring an item that has fractured mods keeps its rarity.
+
+## Layout
+
+- `crates/data`: RePoE loader (interned tables).
+- `crates/engine`: pool, item, currencies, conditions, strategies, calc. No I/O and no threads, so it is WASM-ready for a UI.
+- `crates/sim`: rayon Monte Carlo runner.
+- `crates/cli`: the `craftinator` binary.

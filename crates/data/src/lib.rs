@@ -1,0 +1,370 @@
+//! Loads RePoE (repoe-fork) JSON exports into compact, interned tables.
+//!
+//! Only what crafting needs is kept: prefix/suffix mods, base items and the
+//! per-item-class influence tags. Everything is sorted by id so that loading is
+//! deterministic (important for reproducible seeded simulations).
+
+use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fmt;
+use std::path::Path;
+use std::str::FromStr;
+
+/// String <-> dense id table.
+#[derive(Debug, Default, Clone)]
+pub struct Interner {
+    names: Vec<String>,
+    map: HashMap<String, u32>,
+}
+
+impl Interner {
+    pub fn intern(&mut self, s: &str) -> u32 {
+        if let Some(&i) = self.map.get(s) {
+            return i;
+        }
+        let i = self.names.len() as u32;
+        self.names.push(s.to_string());
+        self.map.insert(s.to_string(), i);
+        i
+    }
+    pub fn get(&self, s: &str) -> Option<u32> {
+        self.map.get(s).copied()
+    }
+    pub fn name(&self, id: u32) -> &str {
+        &self.names[id as usize]
+    }
+    pub fn len(&self) -> usize {
+        self.names.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Affix {
+    Prefix,
+    Suffix,
+}
+
+impl fmt::Display for Affix {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Affix::Prefix => "prefix",
+            Affix::Suffix => "suffix",
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Influence {
+    Shaper,
+    Elder,
+    Crusader,
+    Hunter,
+    Redeemer,
+    Warlord,
+}
+
+impl Influence {
+    pub const ALL: [Influence; 6] = [
+        Influence::Shaper,
+        Influence::Elder,
+        Influence::Crusader,
+        Influence::Hunter,
+        Influence::Redeemer,
+        Influence::Warlord,
+    ];
+
+    /// Suffix of the item-class influence tag in RePoE (e.g. `helmet_basilisk`).
+    fn tag_suffix(self) -> &'static str {
+        match self {
+            Influence::Shaper => "_shaper",
+            Influence::Elder => "_elder",
+            Influence::Crusader => "_crusader",
+            Influence::Hunter => "_basilisk",
+            Influence::Redeemer => "_eyrie",
+            Influence::Warlord => "_adjudicator",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Influence::Shaper => "shaper",
+            Influence::Elder => "elder",
+            Influence::Crusader => "crusader",
+            Influence::Hunter => "hunter",
+            Influence::Redeemer => "redeemer",
+            Influence::Warlord => "warlord",
+        }
+    }
+}
+
+impl FromStr for Influence {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        Ok(match s.to_ascii_lowercase().as_str() {
+            "shaper" => Influence::Shaper,
+            "elder" => Influence::Elder,
+            "crusader" => Influence::Crusader,
+            "hunter" | "basilisk" => Influence::Hunter,
+            "redeemer" | "eyrie" => Influence::Redeemer,
+            "warlord" | "adjudicator" => Influence::Warlord,
+            _ => return Err(format!("unknown influence '{s}'")),
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for Influence {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        s.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct StatRange {
+    pub stat: u32,
+    pub min: i32,
+    pub max: i32,
+}
+
+#[derive(Debug, Clone)]
+pub struct ModDef {
+    pub id: String,
+    pub name: String,
+    pub text: String,
+    pub domain: u32,
+    pub affix: Affix,
+    pub groups: Vec<u32>,
+    pub mod_type: u32,
+    pub level: u32,
+    /// (tag, weight) in priority order: the first tag the item has decides.
+    pub spawn: Vec<(u32, u32)>,
+    /// (tag, multiplier percent) in priority order.
+    pub gen: Vec<(u32, u32)>,
+    pub adds_tags: Vec<u32>,
+    pub implicit_tags: Vec<u32>,
+    pub stats: Vec<StatRange>,
+    pub essence_only: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct BaseDef {
+    pub id: String,
+    pub name: String,
+    pub item_class: String,
+    pub domain: u32,
+    pub tags: Vec<u32>,
+    pub drop_level: u32,
+    pub released: bool,
+}
+
+#[derive(Debug, Default)]
+pub struct Db {
+    pub version: String,
+    pub tags: Interner,
+    pub groups: Interner,
+    pub types: Interner,
+    pub stats: Interner,
+    pub domains: Interner,
+    pub mods: Vec<ModDef>,
+    pub mod_index: HashMap<String, u32>,
+    pub bases: Vec<BaseDef>,
+    /// item class -> (influence, tag)
+    pub influence_tags: HashMap<String, Vec<(Influence, u32)>>,
+}
+
+// ---------------------------------------------------------------- raw JSON
+
+#[derive(Deserialize)]
+struct RawWeight {
+    tag: String,
+    weight: u32,
+}
+
+#[derive(Deserialize)]
+struct RawStat {
+    id: String,
+    min: f64,
+    max: f64,
+}
+
+#[derive(Deserialize)]
+struct RawMod {
+    #[serde(default)]
+    domain: String,
+    #[serde(default)]
+    generation_type: String,
+    #[serde(default)]
+    generation_weights: Vec<RawWeight>,
+    #[serde(default)]
+    groups: Vec<String>,
+    #[serde(default)]
+    adds_tags: Vec<String>,
+    #[serde(default)]
+    implicit_tags: Vec<String>,
+    #[serde(default)]
+    is_essence_only: bool,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    required_level: u32,
+    #[serde(default)]
+    spawn_weights: Vec<RawWeight>,
+    #[serde(default)]
+    stats: Vec<RawStat>,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(rename = "type", default)]
+    mod_type: String,
+}
+
+#[derive(Deserialize)]
+struct RawBase {
+    #[serde(default)]
+    domain: String,
+    #[serde(default)]
+    item_class: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    release_state: String,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    drop_level: u32,
+}
+
+#[derive(Deserialize)]
+struct RawClass {
+    #[serde(default)]
+    influence_tags: Option<Vec<String>>,
+}
+
+impl Db {
+    /// Load from a RePoE `data/` directory (e.g. `repoe/data`).
+    pub fn load(dir: &Path) -> Result<Db> {
+        let read = |f: &str| {
+            let p = dir.join(f);
+            std::fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))
+        };
+        let version = dir
+            .parent()
+            .and_then(|p| std::fs::read_to_string(p.join("version.txt")).ok())
+            .unwrap_or_default();
+        Db::from_json(&read("mods.json")?, &read("base_items.json")?, &read("item_classes.json")?, version.trim())
+    }
+
+    /// Build from JSON strings (usable from WASM where there is no filesystem).
+    pub fn from_json(mods: &str, bases: &str, classes: &str, version: &str) -> Result<Db> {
+        let mut db = Db { version: version.to_string(), ..Default::default() };
+
+        let raw_mods: HashMap<String, RawMod> = serde_json::from_str(mods).context("parsing mods.json")?;
+        let mut ids: Vec<&String> = raw_mods.keys().collect();
+        ids.sort();
+        for id in ids {
+            let r = &raw_mods[id];
+            let affix = match r.generation_type.as_str() {
+                "prefix" => Affix::Prefix,
+                "suffix" => Affix::Suffix,
+                _ => continue,
+            };
+            let mut tag = |s: &str| db.tags.intern(s);
+            let spawn = r.spawn_weights.iter().map(|w| (tag(&w.tag), w.weight)).collect();
+            let gen = r.generation_weights.iter().map(|w| (tag(&w.tag), w.weight)).collect();
+            let adds_tags = r.adds_tags.iter().map(|t| tag(t)).collect();
+            let implicit_tags = r.implicit_tags.iter().map(|t| tag(t)).collect();
+            let stats = r
+                .stats
+                .iter()
+                .map(|s| {
+                    let (a, b) = (s.min.round() as i32, s.max.round() as i32);
+                    StatRange { stat: db.stats.intern(&s.id), min: a.min(b), max: a.max(b) }
+                })
+                .collect();
+            let def = ModDef {
+                id: id.clone(),
+                name: r.name.clone().unwrap_or_default(),
+                text: r.text.clone().unwrap_or_default(),
+                domain: db.domains.intern(&r.domain),
+                affix,
+                groups: r.groups.iter().map(|g| db.groups.intern(g)).collect(),
+                mod_type: db.types.intern(&r.mod_type),
+                level: r.required_level,
+                spawn,
+                gen,
+                adds_tags,
+                implicit_tags,
+                stats,
+                essence_only: r.is_essence_only,
+            };
+            db.mod_index.insert(def.id.clone(), db.mods.len() as u32);
+            db.mods.push(def);
+        }
+
+        let raw_bases: HashMap<String, RawBase> = serde_json::from_str(bases).context("parsing base_items.json")?;
+        let mut ids: Vec<&String> = raw_bases.keys().collect();
+        ids.sort();
+        for id in ids {
+            let r = &raw_bases[id];
+            if r.name.is_empty() {
+                continue;
+            }
+            db.bases.push(BaseDef {
+                id: id.clone(),
+                name: r.name.clone(),
+                item_class: r.item_class.clone(),
+                domain: db.domains.intern(&r.domain),
+                tags: r.tags.iter().map(|t| db.tags.intern(t)).collect(),
+                drop_level: r.drop_level,
+                released: r.release_state == "released",
+            });
+        }
+
+        let raw_classes: HashMap<String, RawClass> =
+            serde_json::from_str(classes).context("parsing item_classes.json")?;
+        for (class, rc) in raw_classes {
+            let mut v = Vec::new();
+            for t in rc.influence_tags.unwrap_or_default() {
+                if let Some(inf) = Influence::ALL.iter().find(|i| t.ends_with(i.tag_suffix())) {
+                    v.push((*inf, db.tags.intern(&t)));
+                }
+            }
+            if !v.is_empty() {
+                db.influence_tags.insert(class, v);
+            }
+        }
+        Ok(db)
+    }
+
+    pub fn influence_tag(&self, item_class: &str, inf: Influence) -> Option<u32> {
+        self.influence_tags.get(item_class)?.iter().find(|(i, _)| *i == inf).map(|x| x.1)
+    }
+
+    /// Find a base by exact (case-insensitive) name or metadata id. Prefers released bases.
+    pub fn find_base(&self, name: &str) -> Result<usize> {
+        let lname = name.to_lowercase();
+        let mut hits: Vec<usize> = (0..self.bases.len())
+            .filter(|&i| self.bases[i].name.to_lowercase() == lname || self.bases[i].id == name)
+            .collect();
+        hits.sort_by_key(|&i| !self.bases[i].released);
+        if let Some(&i) = hits.first() {
+            return Ok(i);
+        }
+        let sugg: Vec<&str> = self
+            .bases
+            .iter()
+            .filter(|b| b.released && b.name.to_lowercase().contains(&lname))
+            .take(8)
+            .map(|b| b.name.as_str())
+            .collect();
+        if sugg.is_empty() {
+            bail!("unknown base item '{name}' (try `craftinator bases <text>`)");
+        }
+        bail!("unknown base item '{name}'. Did you mean: {}", sugg.join(", "))
+    }
+}

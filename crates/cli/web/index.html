@@ -1,0 +1,1342 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>craftinator</title>
+<style>
+:root {
+  --bg: #14161a; --panel: #1c1f25; --panel2: #23272f; --border: #333944; --text: #e3e6eb;
+  --muted: #8b93a1; --accent: #d9a441; --accent2: #5aa0e6; --good: #5cb85c; --bad: #e05d5d;
+  --prefix: #6ba7e8; --suffix: #c792ea; --node: #20242c; --edge: #d9a441; --edge-else: #6c7686;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { background: var(--panel2); border: 1px solid var(--border); border-radius: 5px; padding: 4px 9px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); color: #1b1407; border-color: var(--accent); font-weight: 600; }
+button.icon { padding: 1px 6px; line-height: 1.2; }
+button.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+button.ghost:hover { color: var(--text); border-color: var(--border); }
+input, select, textarea { background: #12141a; border: 1px solid var(--border); border-radius: 5px; padding: 4px 6px; }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent2); }
+input[type=number] { width: 72px; }
+label { color: var(--muted); }
+.app { display: grid; grid-template-columns: 290px 1fr 380px; grid-template-rows: 44px 1fr; height: 100vh; }
+header { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 0 12px;
+  background: var(--panel); border-bottom: 1px solid var(--border); }
+header h1 { font-size: 15px; margin: 0 12px 0 0; color: var(--accent); letter-spacing: .5px; }
+header .sp { flex: 1; }
+aside { background: var(--panel); border-right: 1px solid var(--border); overflow: auto; padding: 10px 12px; }
+#results { border-right: 0; border-left: 1px solid var(--border); }
+section { margin-bottom: 16px; }
+section h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); margin: 0 0 8px; }
+.row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; flex-wrap: wrap; }
+.row > label { min-width: 64px; }
+.grid2 { display: grid; grid-template-columns: 1fr 64px; gap: 4px 6px; align-items: center; }
+.grid2 input { width: 64px; }
+.muted { color: var(--muted); }
+.small { font-size: 11px; }
+.err { color: var(--bad); white-space: pre-wrap; }
+.warn { color: var(--accent); }
+.pill { display: inline-block; padding: 0 6px; border-radius: 9px; font-size: 11px; border: 1px solid var(--border); }
+.P { color: var(--prefix); border-color: var(--prefix); }
+.S { color: var(--suffix); border-color: var(--suffix); }
+
+/* autocomplete */
+.ac { position: relative; }
+.ac input { width: 100%; }
+.ac-list { position: fixed; z-index: 200; max-height: 340px; overflow: auto;
+  background: var(--panel2); border: 1px solid var(--border); border-radius: 5px; margin-top: 2px; box-shadow: 0 8px 24px #0008; }
+.ac-item { padding: 5px 8px; cursor: pointer; border-bottom: 1px solid #ffffff08; }
+.ac-item.sel, .ac-item:hover { background: #2f3542; }
+.ac-item .sub { color: var(--muted); font-size: 11px; }
+
+/* canvas */
+#canvas { position: relative; overflow: auto; background:
+  radial-gradient(circle, #2a2f38 1px, transparent 1px) 0 0 / 22px 22px, var(--bg); }
+#inner { position: relative; width: 3000px; height: 2200px; }
+#edges { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+/* Route labels sit above the node cards so they stay readable. */
+#edgeLabels { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 10; width: 100%; height: 100%; }
+.toolbar { position: sticky; top: 8px; left: 8px; z-index: 20; display: inline-flex; gap: 6px; align-items: center;
+  background: var(--panel); border: 1px solid var(--border); padding: 6px 8px; border-radius: 7px; margin: 8px; }
+.node { position: absolute; width: 370px; background: var(--node); border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 4px 16px #0006; }
+.node.start { border-color: var(--accent2); }
+.node.outcome { width: 220px; border-color: var(--good); }
+.node.dragging { opacity: .85; box-shadow: 0 8px 28px #000a; }
+.node-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px; cursor: grab;
+  background: #ffffff06; border-bottom: 1px solid var(--border); border-radius: 8px 8px 0 0; }
+.node-head input.name { flex: 1; background: transparent; border-color: transparent; font-weight: 600; padding: 2px 4px; min-width: 0; }
+.node-head input.name:hover { border-color: var(--border); }
+.badge { font-size: 10px; padding: 1px 5px; border-radius: 4px; background: var(--accent2); color: #08131f; font-weight: 700; }
+.badge.out { background: var(--good); color: #0b1a0b; }
+.node-body { padding: 6px 8px 8px; }
+.tr { position: relative; border: 1px solid var(--border); border-radius: 6px; padding: 5px 6px; margin-bottom: 6px; background: #ffffff04; }
+.tr .line { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+.tr .line + .line { margin-top: 4px; }
+.tr .kw, .do-row .kw { color: var(--muted); font-size: 11px; font-weight: 700; width: 20px; }
+.do-row { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; padding: 4px 0 6px; }
+.then { margin: 2px 0 5px; }
+.cond-chip { flex: 1; min-width: 0; cursor: pointer; padding: 2px 6px; border-radius: 4px; border: 1px dashed var(--border);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 12px; }
+.cond-chip:hover { border-color: var(--accent); }
+.cond-chip.always { color: var(--muted); font-style: italic; }
+.act { display: inline-flex; align-items: center; gap: 2px; background: #3a2f17; border: 1px solid #6b5422; color: #f0cf8a;
+  padding: 0 2px 0 6px; border-radius: 4px; font-size: 12px; }
+.act button { background: none; border: 0; padding: 0 3px; color: inherit; }
+.tr select.goto { max-width: 104px; }
+.tr .tools { flex-direction: column; margin-left: 0 !important; }
+.tr .tools button { line-height: 1; padding: 0 3px !important; }
+.tr .port { position: absolute; right: -6px; top: 50%; width: 10px; height: 10px; margin-top: -5px; border-radius: 50%;
+  background: var(--edge); border: 2px solid var(--node); }
+.tr .port.else { background: var(--edge-else); }
+.tr .tools { margin-left: auto; display: flex; gap: 1px; }
+.tr .tools button { padding: 0 4px; font-size: 11px; }
+.node .inport { position: absolute; left: -6px; top: 14px; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--muted); border: 2px solid var(--node); }
+
+/* modal */
+.modal-bg { position: fixed; inset: 0; background: #0009; z-index: 100; display: flex; align-items: flex-start; justify-content: center; padding-top: 5vh; }
+.modal { width: min(860px, 94vw); max-height: 88vh; display: flex; flex-direction: column; background: var(--panel);
+  border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 20px 60px #000c; }
+.modal-head { padding: 10px 14px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 8px; }
+.modal-head h3 { margin: 0; font-size: 14px; flex: 1; }
+.modal-body { padding: 12px 14px; overflow: auto; flex: 1; }
+.modal-foot { padding: 10px 14px; border-top: 1px solid var(--border); display: flex; gap: 8px; justify-content: flex-end; }
+
+/* condition tree */
+.cgroup { border: 1px solid var(--border); border-left: 3px solid var(--accent2); border-radius: 6px; padding: 6px 8px; margin: 4px 0; background: #ffffff03; }
+.cgroup.not { border-left-color: var(--bad); }
+.cgroup.count { border-left-color: var(--accent); }
+.cgroup > .ghead { margin-bottom: 4px; }
+.cleaf { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border); border-radius: 6px;
+  padding: 6px 8px; margin: 4px 0; background: var(--panel2); }
+.cl-line { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.cl-line .ac { flex: 1; min-width: 0; }
+.cl-select { width: 360px; max-width: 100%; }
+.cl-label { color: var(--muted); font-size: 12px; width: 340px; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cl-line input[type=number] { width: 84px; }
+.chosen { flex: 1; min-width: 0; }
+.chosen .t { font-weight: 600; }
+.addrow { display: flex; gap: 4px; margin-top: 4px; flex-wrap: wrap; }
+.addrow button { font-size: 12px; padding: 2px 7px; }
+.elabel rect { fill: var(--panel); stroke: var(--border); }
+.elabel text { fill: var(--text); font-size: 11px; font-variant-numeric: tabular-nums; }
+.elabel { pointer-events: all; cursor: default; }
+ul.notes { margin: 6px 0 0; padding-left: 18px; color: var(--muted); }
+ul.notes li { margin-bottom: 3px; }
+#stratName { width: 220px; }
+.browse { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.brow { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel2); cursor: default; }
+.brow:hover { border-color: var(--accent2); }
+.brow.current { border-color: var(--accent); }
+.brow .bname { flex: 1; min-width: 0; }
+.brow .bname > div:first-child { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+textarea.jsonedit { width: 100%; font: 11px/1.4 ui-monospace, monospace; background: #0f1115; border: 1px solid var(--border); border-radius: 6px; padding: 8px; resize: vertical; margin-top: 6px; }
+.jsonbox { margin: 4px 0 6px; }
+button.ghost.on { color: var(--accent); border-color: var(--accent); }
+
+/* results */
+.end { border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; margin-bottom: 10px; background: var(--panel2); }
+.end.error { border-color: var(--bad); }
+.end h4 { margin: 0 0 4px; font-size: 13px; display: flex; justify-content: space-between; gap: 8px; }
+.end .big { font-size: 18px; font-weight: 700; color: var(--accent); }
+.end table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 4px; }
+.end td { padding: 1px 0; }
+.end td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.sample { white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.45 ui-monospace, monospace; background: #0f1115; border-radius: 5px; padding: 6px; margin-top: 6px; color: #c9cfd8; }
+.spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--muted); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -2px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+textarea.io { width: 100%; height: 50vh; font: 12px ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>craftinator</h1>
+    <button id="btnTemplate" title="Load a starter strategy">Template: flask alt/aug</button>
+    <button id="btnNew">New</button>
+    <button id="btnOpen" title="Browse saved strategies">Open…</button>
+    <button id="btnImport">Import JSON</button>
+    <button id="btnExport">Export JSON</button>
+    <span class="sp"></span>
+    <span id="saveState" class="muted small"></span>
+    <input id="stratName" placeholder="Strategy name" spellcheck="false" title="Name used for the saved file">
+    <button id="btnSave" class="primary" title="Save to your strategies folder (Ctrl+S)">Save</button>
+  </header>
+
+  <aside>
+    <section>
+      <h2>Item</h2>
+      <div class="row"><label>Base</label><div class="ac" id="baseAc" style="flex:1"></div></div>
+      <div class="row"><label>Item level</label><input type="number" id="ilvl" min="1" max="100"></div>
+      <div class="row"><label>Start as</label>
+        <select id="rarity"><option value="normal">normal</option><option value="magic">magic</option><option value="rare">rare</option></select>
+        <span class="muted small">(no mods)</span>
+      </div>
+      <div class="row" id="inflRow"></div>
+      <div id="poolInfo" class="muted small"></div>
+    </section>
+    <section>
+      <h2>Prices <span class="muted small" style="text-transform:none;letter-spacing:0">(optional, any unit)</span></h2>
+      <div class="grid2" id="prices"></div>
+    </section>
+    <section>
+      <h2>Simulate</h2>
+      <div class="row"><label>Runs</label><input type="number" id="runs" style="width:110px" min="1" step="10000"></div>
+      <div class="row"><label>Seed</label><input type="text" id="seed" placeholder="random" style="width:110px"></div>
+      <div class="row"><label>Max steps</label><input type="number" id="maxSteps" style="width:110px" min="1"></div>
+      <div class="row"><button class="primary" id="btnRun" style="width:100%">Run simulation</button></div>
+    </section>
+    <section>
+      <h2>How it works</h2>
+      <div class="muted small">
+        When a state is entered it applies its <b>DO</b> currencies, then checks the result against its routes top to
+        bottom and goes to the first one whose <b>IF</b> holds. A route without a condition always matches (use it last as the "else").
+        A state with no DO is a pure check node, handy for sharing routing logic.
+        Outcome nodes end a run. Drag nodes by their header.
+      </div>
+    </section>
+  </aside>
+
+  <main id="canvas">
+    <div class="toolbar">
+      <button id="btnAddState">+ State</button>
+      <button id="btnAddOutcome">+ Outcome</button>
+      <span class="muted">Start:</span><select id="startSel"></select>
+      <button id="btnLayout" title="Arrange nodes by distance from start">Auto layout</button>
+    </div>
+    <div id="inner">
+      <svg id="edgeLabels"></svg>
+      <svg id="edges">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" fill="var(--edge)"/></marker>
+          <marker id="arrElse" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" fill="var(--edge-else)"/></marker>
+        </defs>
+      </svg>
+    </div>
+  </main>
+
+  <aside id="results">
+    <section>
+      <h2>Results</h2>
+      <div id="resultBody" class="muted">Build a strategy and press <b>Run simulation</b>.</div>
+    </section>
+  </aside>
+</div>
+
+<script>
+"use strict";
+const CURRENCIES = ["transmutation","augmentation","alteration","regal","alchemy","chaos","exalted","scouring","annulment","divine"];
+const NODE_W = 370;
+let S;              // strategy being edited
+let POOL = null;    // mod pool for the current item
+let POOL_IDX = null;
+let poolErr = null;
+
+// ------------------------------------------------------------------ utils
+const $ = (s, r = document) => r.querySelector(s);
+function h(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "class") e.className = v;
+    else if (k === "style") e.style.cssText = v;
+    else if (k === "value") e.value = v;
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) e.append(k.nodeType ? k : String(k));
+  return e;
+}
+const clone = (x) => JSON.parse(JSON.stringify(x));
+const num = (v) => (v === "" || v == null || isNaN(+v)) ? undefined : +v;
+function fmt(x, d = 2) {
+  if (x == null) return "–";
+  if (Math.abs(x) >= 1e4) return x.toLocaleString(undefined, { maximumFractionDigits: 0 });
+  return x.toLocaleString(undefined, { maximumFractionDigits: d });
+}
+function debounce(f, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => f(...a), ms); }; }
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: "POST", body: JSON.stringify(body) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+const templ = (t) => t.replace(/\((-?[\d.]+)-(-?[\d.]+)\)/g, "#").replace(/(?<![\w#])-?\d+(\.\d+)?/g, "#").replace(/\n/g, " / ");
+const cleanText = (t) => t.replace(/\[([^|\]]+)\|([^\]]+)\]/g, "$2").replace(/\[([^\]]+)\]/g, "$1");
+
+// ------------------------------------------------------------------ state
+function blank() {
+  return {
+    item: { base: "Quicksilver Flask", ilvl: 85, influences: [], rarity: "normal" },
+    prices: {}, start: "transmute", max_steps: 100000, defs: {},
+    states: { transmute: { do: ["transmutation"], transitions: [{ if: null, goto: "done" }] }, done: { outcome: "success" } },
+    ui: { pos: { transmute: [40, 90], done: [500, 90] }, runs: 100000 },
+  };
+}
+function template() {
+  const pre = { has: { type: "FlaskEffectReducedDuration", tier: { max: 1 } } };
+  const suf = { has: { type: "FlaskBleedingAndCorruptedBloodImmunityDuringEffect", tier: { max: 1 } } };
+  // Each state performs its action first, then routes on the result.
+  // The shared routing logic lives in one action-less "check" state.
+  const check = () => [
+    { if: { all: [clone(pre), clone(suf)] }, goto: "done" },
+    { if: { all: [clone(pre), { open_suffixes: { min: 1 } }] }, goto: "aug" },
+    { if: { all: [clone(suf), { open_prefixes: { min: 1 } }] }, goto: "aug" },
+    { if: null, goto: "alt" },
+  ];
+  return {
+    item: { base: "Quicksilver Flask", ilvl: 85, influences: [], rarity: "normal" },
+    prices: { transmutation: 0.05, alteration: 0.1, augmentation: 0.05 },
+    start: "transmute", max_steps: 1000000, defs: {},
+    states: {
+      transmute: { do: ["transmutation"], transitions: [{ if: null, goto: "check" }] },
+      alt: { do: ["alteration"], transitions: [{ if: null, goto: "check" }] },
+      aug: { do: ["augmentation"], transitions: [{ if: null, goto: "check" }] },
+      check: { do: [], transitions: check() },
+      done: { outcome: "success" },
+    },
+    ui: { pos: { transmute: [30, 40], alt: [30, 255], aug: [30, 470], check: [480, 150], done: [930, 180] }, runs: 100000 },
+  };
+}
+
+// Old files put `do` on transitions ("if X: do Y, goto Z"). Convert each such
+// transition into a new action state so behaviour is unchanged.
+function migrate(strat) {
+  let n = 0;
+  for (const [name, st] of Object.entries(strat.states)) {
+    if (st.outcome != null) continue;
+    st.do = st.do || [];
+    (st.transitions || []).forEach((t, i) => {
+      if (t.do && t.do.length) {
+        const nn = uniqueNameIn(strat.states, `${name}_${t.do[0]}`);
+        strat.states[nn] = { do: t.do, transitions: [{ if: null, goto: t.goto }] };
+        t.goto = nn; n++;
+        if (strat.ui && strat.ui.pos) delete strat.ui.pos[nn];
+      }
+      delete t.do;
+      if (t.if === undefined) t.if = null;
+    });
+  }
+  return n;
+}
+function uniqueNameIn(states, base) { let n = base, k = 2; while (states[n]) n = base + k++; return n; }
+
+function load(strat) {
+  EDGE_STATS = null;
+  const migrated = migrate(strat);
+  if (migrated) setTimeout(() => alert(`Converted ${migrated} transition action(s) from the old format into action states.`), 0);
+  S = strat;
+  S.ui = S.ui || {};
+  S.ui.pos = S.ui.pos || {};
+  S.prices = S.prices || {};
+  S.defs = S.defs || {};
+  S.item.influences = S.item.influences || [];
+  updateSaveState();
+  if (Object.keys(S.states).some((n) => !S.ui.pos[n])) autoLayout(false);
+  syncSidebar();
+  render();
+  refreshPool();
+}
+const save = debounce(() => {
+  try { localStorage.setItem("craftinator.strategy", JSON.stringify(S)); } catch { }
+}, 400);
+function changed() { S.ui.dirty = true; save(); updateSaveState(); }
+
+function toStrategy() {
+  const out = { item: { base: S.item.base, ilvl: S.item.ilvl, influences: S.item.influences, rarity: S.item.rarity },
+    prices: {}, defs: S.defs, start: S.start, max_steps: S.max_steps, states: {}, ui: S.ui };
+  for (const [k, v] of Object.entries(S.prices)) if (v) out.prices[k] = v;
+  for (const [n, st] of Object.entries(S.states)) {
+    if (st.outcome != null) out.states[n] = { outcome: st.outcome };
+    else {
+      out.states[n] = {};
+      if (st.do && st.do.length) out.states[n].do = st.do;
+      out.states[n].transitions = st.transitions.map((t) => (t.if ? { if: t.if, goto: t.goto } : { goto: t.goto }));
+    }
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ sidebar
+function syncSidebar() {
+  baseAc.setText(S.item.base);
+  $("#ilvl").value = S.item.ilvl;
+  $("#rarity").value = S.item.rarity || "normal";
+  $("#runs").value = S.ui.runs || 100000;
+  $("#maxSteps").value = S.max_steps || 100000;
+  const pr = $("#prices"); pr.innerHTML = "";
+  for (const c of CURRENCIES) {
+    pr.append(h("label", {}, c), h("input", { type: "number", step: "any", min: 0, value: S.prices[c] ?? "",
+      oninput: (e) => { const v = num(e.target.value); if (v) S.prices[c] = v; else delete S.prices[c]; changed(); } }));
+  }
+}
+
+function makeAutocomplete(host, { placeholder, search, renderItem, onPick, onText }) {
+  const input = h("input", { placeholder, autocomplete: "off", spellcheck: "false" });
+  const list = h("div", { class: "ac-list", style: "display:none" });
+  host.append(input, list);
+  let items = [], sel = 0, reqId = 0;
+  const close = () => { list.style.display = "none"; };
+  const show = () => {
+    list.innerHTML = "";
+    if (!items.length) { close(); return; }
+    items.forEach((it, i) => {
+      const el = h("div", { class: "ac-item" + (i === sel ? " sel" : ""),
+        onmousedown: (e) => { e.preventDefault(); pick(i); } }, renderItem(it));
+      list.append(el);
+    });
+    const r = input.getBoundingClientRect();
+    const below = innerHeight - r.bottom - 8;
+    list.style.left = r.left + "px"; list.style.width = Math.max(r.width, 320) + "px";
+    list.style.maxHeight = Math.max(160, Math.min(340, below > 200 ? below : r.top - 8)) + "px";
+    if (below > 200 || below > r.top) { list.style.top = (r.bottom + 2) + "px"; list.style.bottom = ""; }
+    else { list.style.top = ""; list.style.bottom = (innerHeight - r.top + 2) + "px"; }
+    list.style.display = "block";
+    const s = list.children[sel]; if (s) s.scrollIntoView({ block: "nearest" });
+  };
+  const pick = (i) => { const it = items[i]; if (!it) return; close(); onPick(it, input); };
+  const update = async () => {
+    const id = ++reqId;
+    const r = await search(input.value);
+    if (id !== reqId) return;
+    items = r; sel = 0; show();
+  };
+  input.addEventListener("input", () => { onText && onText(input.value); update(); });
+  input.addEventListener("focus", update);
+  input.addEventListener("blur", () => setTimeout(close, 100));
+  // The list is position:fixed, so close it when anything else scrolls.
+  addEventListener("scroll", (e) => { if (e.target !== list) close(); }, true);
+  input.addEventListener("keydown", (e) => {
+    if (list.style.display === "none") return;
+    if (e.key === "ArrowDown") { sel = Math.min(sel + 1, items.length - 1); show(); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { sel = Math.max(sel - 1, 0); show(); e.preventDefault(); }
+    else if (e.key === "Enter") { pick(sel); e.preventDefault(); }
+    else if (e.key === "Escape") close();
+  });
+  return { input, setText: (t) => { input.value = t; }, focus: () => input.focus() };
+}
+
+const baseAc = makeAutocomplete($("#baseAc"), {
+  placeholder: "Search base item…",
+  search: async (q) => { try { return await api("/api/bases?q=" + encodeURIComponent(q)); } catch { return []; } },
+  renderItem: (b) => [h("div", {}, b.name), h("div", { class: "sub" }, `${b.item_class} · drop lvl ${b.drop_level}`)],
+  onPick: (b, input) => { input.value = b.name; S.item.base = b.name; S.item.influences = []; changed(); refreshPool(); },
+});
+$("#ilvl").addEventListener("change", (e) => { S.item.ilvl = num(e.target.value) || 1; changed(); refreshPool(); });
+$("#rarity").addEventListener("change", (e) => { S.item.rarity = e.target.value; changed(); });
+$("#runs").addEventListener("change", (e) => { S.ui.runs = num(e.target.value) || 100000; changed(); });
+$("#maxSteps").addEventListener("change", (e) => { S.max_steps = num(e.target.value) || 100000; changed(); });
+
+async function refreshPool() {
+  const info = $("#poolInfo");
+  info.innerHTML = "<span class='spinner'></span> loading mods…";
+  try {
+    POOL = await api("/api/pool", { base: S.item.base, ilvl: S.item.ilvl, influences: S.item.influences });
+    poolErr = null;
+    indexPool();
+    info.innerHTML = "";
+    info.append(`${POOL.base.name} (${POOL.base.item_class}) · ${POOL.mods.length} mods · ${POOL.magic_only ? "magic only · " : ""}`,
+      h("span", { class: "pill P" }, `P ${POOL.max_prefix}`), " ", h("span", { class: "pill S" }, `S ${POOL.max_suffix}`));
+  } catch (e) {
+    POOL = null; POOL_IDX = null; poolErr = e.message;
+    info.innerHTML = ""; info.append(h("span", { class: "err" }, e.message));
+  }
+  renderInfluences();
+  render();
+}
+
+function renderInfluences() {
+  const row = $("#inflRow"); row.innerHTML = "";
+  const allowed = POOL ? POOL.influences_allowed : [];
+  if (!allowed.length) return;
+  row.append(h("label", {}, "Influence"));
+  for (const inf of allowed) {
+    const cb = h("input", { type: "checkbox", checked: S.item.influences.includes(inf) || null,
+      onchange: (e) => {
+        S.item.influences = S.item.influences.filter((x) => x !== inf);
+        if (e.target.checked) S.item.influences.push(inf);
+        changed(); refreshPool();
+      } });
+    row.append(h("label", { style: "min-width:0" }, cb, " ", inf));
+  }
+}
+
+function indexPool() {
+  const types = new Map();
+  const byId = new Map();
+  const tot = { prefix: POOL.totals.prefix || 1, suffix: POOL.totals.suffix || 1 };
+  for (const m of POOL.mods) {
+    m.clean = cleanText(m.text);
+    byId.set(m.id, m);
+    const key = m.type + "|" + m.affix;
+    let t = types.get(key);
+    if (!t) { t = { kind: "type", type: m.type, affix: m.affix, mods: [], weight: 0 }; types.set(key, t); }
+    t.mods.push(m); t.weight += m.weight;
+  }
+  for (const t of types.values()) {
+    t.mods.sort((a, b) => a.tier - b.tier);
+    t.text = templ(t.mods[0].clean);
+    t.tierCount = t.mods[0].tier_count;
+    t.minTier = t.mods[0].tier;
+    t.pct = 100 * t.weight / tot[t.affix];
+    const stats = new Map();
+    for (const m of t.mods) for (const s of m.stats) {
+      const x = stats.get(s.id) || { id: s.id, min: Infinity, max: -Infinity };
+      x.min = Math.min(x.min, s.min); x.max = Math.max(x.max, s.max); stats.set(s.id, x);
+    }
+    t.stats = [...stats.values()];
+    t.hay = (t.text + " " + t.type + " " + t.mods.map((m) => m.id + " " + m.name).join(" ")).toLowerCase();
+  }
+  for (const m of POOL.mods) {
+    m.hay = (m.clean + " " + m.id + " " + m.type + " " + m.name).toLowerCase();
+    m.pct = 100 * m.weight / tot[m.affix];
+  }
+  POOL_IDX = { types: [...types.values()].sort((a, b) => b.weight - a.weight), byId, typeOf: (type, affix) =>
+    types.get(type + "|" + (affix || "prefix")) || types.get(type + "|suffix") || types.get(type + "|prefix") };
+}
+
+function searchMods(q) {
+  if (!POOL_IDX) return [];
+  const toks = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const ok = (hay) => toks.every((t) => hay.includes(t));
+  const out = POOL_IDX.types.filter((t) => ok(t.hay)).slice(0, 60);
+  if (toks.length) {
+    const mods = POOL.mods.filter((m) => ok(m.hay)).sort((a, b) => a.tier - b.tier).slice(0, 40)
+      .map((m) => ({ kind: "mod", mod: m }));
+    out.push(...mods);
+  }
+  return out;
+}
+function renderModOption(o) {
+  if (o.kind === "type") {
+    return [h("div", {}, h("span", { class: "pill " + (o.affix === "prefix" ? "P" : "S") }, o.affix === "prefix" ? "P" : "S"), " ", o.text),
+      h("div", { class: "sub" }, `${o.type} · any of T${o.minTier}–T${o.tierCount} · ${fmt(o.pct)}% of ${o.affix} weight`)];
+  }
+  const m = o.mod;
+  return [h("div", {}, h("span", { class: "pill " + (m.affix === "prefix" ? "P" : "S") }, m.affix === "prefix" ? "P" : "S"),
+      ` T${m.tier} `, m.clean.replace(/\n/g, " / ")),
+    h("div", { class: "sub" }, `exact mod ${m.id} · lvl ${m.level} · ${fmt(m.pct)}%`)];
+}
+
+// ------------------------------------------------------------------ condition summaries
+function rangeTxt(r) {
+  if (!r) return "";
+  if (r.min != null && r.max != null) return r.min === r.max ? `=${r.min}` : `${r.min}–${r.max}`;
+  if (r.min != null) return `≥${r.min}`;
+  if (r.max != null) return `≤${r.max}`;
+  return "any";
+}
+function matcherTxt(m) {
+  let s = "";
+  if (m.id) { const mm = POOL_IDX && POOL_IDX.byId.get(m.id); s = mm ? templ(mm.clean) + ` (T${mm.tier})` : m.id; }
+  else if (m.type) { const t = POOL_IDX && POOL_IDX.typeOf(m.type, m.affix); s = t ? t.text : m.type; }
+  else if (m.text) s = `"${m.text}"`;
+  else if (m.group) s = "group " + m.group;
+  else s = "any mod";
+  if (m.affix && !m.id && !m.type) s = m.affix + " " + s;
+  if (m.tier) s += m.tier.max != null && m.tier.min == null ? ` T≤${m.tier.max}` : ` tier ${rangeTxt(m.tier)}`;
+  for (const [k, r] of Object.entries(m.values || {})) s += ` [${k} ${rangeTxt(r)}]`;
+  if (m.fractured != null) s += m.fractured ? " (fractured)" : " (not fractured)";
+  return s;
+}
+function summary(c) {
+  if (!c) return "always";
+  const k = Object.keys(c)[0], v = c[k];
+  switch (k) {
+    case "all": return v.length ? v.map(summary).map(p).join(" AND ") : "all of ()";
+    case "any": return v.length ? v.map(summary).map(p).join(" OR ") : "any of ()";
+    case "not": return "NOT " + p(summary(v));
+    case "count": return `${rangeTxt(v)} of {${v.of.map(summary).join("; ")}}`;
+    case "has": return matcherTxt(v);
+    case "count_mods": return `${rangeTxt(v)}× ${matcherTxt(v.match)}`;
+    case "rarity": return "is " + v;
+    case "prefixes": case "suffixes": case "open_prefixes": case "open_suffixes": case "open_affixes": case "total_mods":
+      return `${k.replace("_", " ")} ${rangeTxt(v)}`;
+    case "stat": return `Σ ${v.id} ${rangeTxt(v)}`;
+    case "ref": return "@" + v;
+    case "always": return v ? "always" : "never";
+  }
+  return JSON.stringify(c);
+  function p(s) { return /AND|OR/.test(s) ? `(${s})` : s; }
+}
+
+// ------------------------------------------------------------------ flowchart
+const inner = $("#inner"), svg = $("#edges"), labelSvg = $("#edgeLabels");
+function render() {
+  inner.querySelectorAll(".node").forEach((n) => n.remove());
+  const names = Object.keys(S.states);
+  const ss = $("#startSel"); ss.innerHTML = "";
+  // Keep the start pointing at a real action state (it can be left dangling
+  // after deletes or renames, while the dropdown shows another state).
+  const actionStates = names.filter((n) => S.states[n].outcome == null);
+  if (!actionStates.includes(S.start)) { S.start = actionStates[0] || ""; changed(); }
+  if (!actionStates.length) ss.append(h("option", { value: "" }, "(add a state)"));
+  for (const n of names) if (S.states[n].outcome == null) ss.append(h("option", { value: n, selected: n === S.start || null }, n));
+  for (const n of names) inner.append(renderNode(n));
+  requestAnimationFrame(drawEdges);
+}
+$("#startSel").addEventListener("change", (e) => { S.start = e.target.value; changed(); render(); });
+
+function renderNode(name) {
+  const st = S.states[name];
+  const pos = S.ui.pos[name] || [40, 40];
+  const isOut = st.outcome != null;
+  const node = h("div", { class: "node" + (isOut ? " outcome" : "") + (name === S.start ? " start" : ""),
+    "data-name": name, style: `left:${pos[0]}px;top:${pos[1]}px` });
+  const nameIn = h("input", { class: "name", value: name, title: "Rename state",
+    onchange: (e) => renameState(name, e.target.value.trim()) });
+  const head = h("div", { class: "node-head" },
+    name === S.start ? h("span", { class: "badge" }, "START") : null,
+    isOut ? h("span", { class: "badge out" }, "OUTCOME") : null,
+    nameIn,
+    h("button", { class: "icon ghost", title: "Duplicate", onclick: () => dupState(name) }, "⧉"),
+    h("button", { class: "icon ghost", title: "Delete state", onclick: () => delState(name) }, "✕"));
+  node.append(h("div", { class: "inport" }), head);
+  dragify(node, head, name);
+  const body = h("div", { class: "node-body" });
+  if (isOut) {
+    body.append(h("div", { class: "row" }, h("label", {}, "Outcome"),
+      h("input", { value: st.outcome, style: "flex:1", title: "States with the same outcome name are counted together",
+        onchange: (e) => { st.outcome = e.target.value || name; changed(); } })));
+  } else {
+    st.do = st.do || [];
+    const acts = h("div", { class: "do-row" }, h("span", { class: "kw" }, "DO"));
+    st.do.forEach((c, k) => acts.append(h("span", { class: "act" }, c,
+      h("button", { title: "remove", onclick: () => { st.do.splice(k, 1); changed(); render(); } }, "×"))));
+    if (!st.do.length) acts.append(h("span", { class: "muted small", style: "font-style:italic" }, "nothing (check only)"));
+    acts.append(h("select", { title: "Add a currency applied when entering this state", style: "width:66px",
+      onchange: (e) => { if (e.target.value) { st.do.push(e.target.value); changed(); render(); } } },
+      h("option", { value: "" }, "+ do"), CURRENCIES.map((c) => h("option", { value: c }, c))));
+    body.append(acts, h("div", { class: "then muted small" }, "then go to the first match:"));
+    st.transitions.forEach((t, i) => body.append(renderTransition(name, st, t, i)));
+    body.append(h("div", { class: "addrow" },
+      h("button", { onclick: () => { st.transitions.push({ if: null, goto: name }); changed(); render(); } }, "+ route")));
+  }
+  node.append(body);
+  return node;
+}
+
+function renderTransition(name, st, t, i) {
+  const isElse = !t.if;
+  const chip = h("div", { class: "cond-chip" + (isElse ? " always" : ""), title: summary(t.if),
+    onclick: () => openCondEditor(t.if, (c) => { t.if = c; changed(); render(); }, `${name} · route ${i + 1}`) },
+    isElse ? "otherwise (else)" : summary(t.if));
+  const go = h("select", { class: "goto", title: "Go to state", onchange: (e) => { t.goto = e.target.value; changed(); render(); } },
+    Object.keys(S.states).map((n) => h("option", { value: n, selected: n === t.goto || null }, n + (n === name ? " (self)" : ""))),
+    h("option", { value: RESTART, selected: t.goto === RESTART || null, title: "Throw the item away and start over on a fresh base" }, "↺ restart (new base)"));
+  const tools = h("span", { class: "tools" },
+    h("button", { class: "ghost", title: "Move up", onclick: () => mv(-1) }, "▲"),
+    h("button", { class: "ghost", title: "Move down", onclick: () => mv(1) }, "▼"),
+    h("button", { class: "ghost", title: "Delete", onclick: () => { st.transitions.splice(i, 1); changed(); render(); } }, "✕"));
+  function mv(d) {
+    const j = i + d; if (j < 0 || j >= st.transitions.length) return;
+    [st.transitions[i], st.transitions[j]] = [st.transitions[j], st.transitions[i]]; changed(); render();
+  }
+  return h("div", { class: "tr", "data-i": i },
+    h("div", { class: "line" }, h("span", { class: "kw" }, isElse ? "" : "IF"), chip, h("span", { class: "muted" }, "→"), go, tools),
+    h("span", { class: "port" + (isElse ? " else" : "") }));
+}
+
+function uniqueName(base) { let n = base, k = 2; while (S.states[n]) n = base + k++; return n; }
+function viewPos() { const c = $("#canvas"); return [c.scrollLeft + 80 + Math.random() * 60, c.scrollTop + 90 + Math.random() * 60]; }
+$("#btnAddState").onclick = () => {
+  const n = uniqueName("state");
+  S.states[n] = { do: ["alteration"], transitions: [{ if: null, goto: n }] }; S.ui.pos[n] = viewPos(); changed(); render();
+};
+$("#btnAddOutcome").onclick = () => {
+  const n = uniqueName("outcome"); S.states[n] = { outcome: n }; S.ui.pos[n] = viewPos(); changed(); render();
+};
+function renameState(old, nu) {
+  if (!nu || nu === old) { render(); return; }
+  if (S.states[nu]) { alert(`A state named "${nu}" already exists.`); render(); return; }
+  const states = {};
+  for (const [k, v] of Object.entries(S.states)) states[k === old ? nu : k] = v;
+  S.states = states;
+  for (const st of Object.values(S.states)) for (const t of st.transitions || []) if (t.goto === old) t.goto = nu;
+  S.ui.pos[nu] = S.ui.pos[old]; delete S.ui.pos[old];
+  if (S.start === old) S.start = nu;
+  changed(); render();
+}
+function delState(name) {
+  const refs = Object.entries(S.states).filter(([n, st]) => n !== name && (st.transitions || []).some((t) => t.goto === name));
+  if (Object.keys(S.states).length <= 1) return;
+  if (!confirm(`Delete "${name}"?` + (refs.length ? ` Transitions in ${refs.map((r) => r[0]).join(", ")} point to it and will be removed.` : ""))) return;
+  delete S.states[name]; delete S.ui.pos[name];
+  for (const st of Object.values(S.states)) if (st.transitions) st.transitions = st.transitions.filter((t) => t.goto !== name);
+  if (S.start === name) S.start = Object.keys(S.states).find((n) => S.states[n].outcome == null) || "";
+  changed(); render();
+}
+function dupState(name) {
+  const n = uniqueName(name + "_copy");
+  S.states[n] = clone(S.states[name]);
+  const p = S.ui.pos[name] || [40, 40]; S.ui.pos[n] = [p[0] + 40, p[1] + 40];
+  changed(); render();
+}
+
+function dragify(node, handle, name) {
+  handle.addEventListener("mousedown", (e) => {
+    if (e.target.closest("input,button,select")) return;
+    e.preventDefault();
+    const sx = e.clientX, sy = e.clientY, [ox, oy] = S.ui.pos[name] || [0, 0];
+    node.classList.add("dragging");
+    const move = (ev) => {
+      const x = Math.max(0, ox + ev.clientX - sx), y = Math.max(0, oy + ev.clientY - sy);
+      S.ui.pos[name] = [Math.round(x), Math.round(y)];
+      node.style.left = x + "px"; node.style.top = y + "px";
+      drawEdges();
+    };
+    const up = () => { node.classList.remove("dragging"); removeEventListener("mousemove", move); removeEventListener("mouseup", up); changed(); };
+    addEventListener("mousemove", move); addEventListener("mouseup", up);
+  });
+}
+
+// ------------------------------------------------------------------ route stats
+// After a simulation, each route is labelled with how often it was taken. The
+// stats are tied to a signature of the strategy's structure so they disappear
+// as soon as states, routes or conditions change (dragging nodes keeps them).
+const RESTART = "@restart";
+let EDGE_STATS = null; // { sig, runs, edges: {state: {targets, counts}} }
+function structureSig() {
+  return JSON.stringify([S.start, Object.entries(S.states).map(([n, st]) =>
+    [n, st.outcome ?? null, st.do || [], (st.transitions || []).map((t) => [t.goto, t.if || null])])]);
+}
+function compactNum(n) {
+  if (n >= 1e9) return (n / 1e9).toFixed(n >= 1e10 ? 0 : 1) + "B";
+  if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M";
+  if (n >= 1e3) return (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + "k";
+  return String(n);
+}
+function edgeStat(name, i) {
+  if (!EDGE_STATS || EDGE_STATS.sig !== structureSig()) return null;
+  const e = EDGE_STATS.edges[name];
+  if (!e || i >= e.counts.length) return null;
+  const total = e.counts.reduce((a, b) => a + b, 0);
+  const c = e.counts[i];
+  return { count: c, pct: total ? (100 * c) / total : 0, perRun: c / EDGE_STATS.runs };
+}
+function edgeLabel(x, y, st) {
+  const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+  g.setAttribute("class", "e elabel");
+  const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+  title.textContent = `taken ${st.count.toLocaleString()} times (${st.pct.toFixed(3)}% of exits from this state), ${fmt(st.perRun, 3)} per run`;
+  const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+  const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+  text.setAttribute("x", x); text.setAttribute("y", y); text.setAttribute("text-anchor", "middle");
+  text.setAttribute("dominant-baseline", "central");
+  const pct = st.pct >= 10 ? st.pct.toFixed(1) : st.pct >= 1 ? st.pct.toFixed(2) : st.pct.toFixed(3);
+  text.textContent = `${pct}% · ${compactNum(st.count)}`;
+  g.append(title, rect, text);
+  labelSvg.append(g);
+  const b = text.getBBox();
+  rect.setAttribute("x", b.x - 5); rect.setAttribute("y", b.y - 2);
+  rect.setAttribute("width", b.width + 10); rect.setAttribute("height", b.height + 4); rect.setAttribute("rx", 4);
+}
+const bez = (p0, p1, p2, p3) => (p0 + 3 * p1 + 3 * p2 + p3) / 8; // cubic Bézier at t = 0.5
+
+function drawEdges() {
+  svg.querySelectorAll(".e").forEach((p) => p.remove());
+  labelSvg.replaceChildren();
+  const labels = [];
+  const ir = inner.getBoundingClientRect();
+  const nodes = {};
+  inner.querySelectorAll(".node").forEach((n) => { nodes[n.dataset.name] = n.getBoundingClientRect(); });
+  for (const [name, st] of Object.entries(S.states)) {
+    if (!st.transitions) continue;
+    const nodeEl = inner.querySelector(`.node[data-name="${CSS.escape(name)}"]`);
+    if (!nodeEl) continue;
+    st.transitions.forEach((t, i) => {
+      const port = nodeEl.querySelector(`.tr[data-i="${i}"] .port`);
+      if (!port) return;
+      const pr = port.getBoundingClientRect();
+      const x1 = pr.left + pr.width / 2 - ir.left, y1 = pr.top + pr.height / 2 - ir.top;
+      const stat = edgeStat(name, i);
+      const tgt = nodes[t.goto];
+      if (!tgt) {
+        // e.g. "@restart": no line to draw, label next to the port.
+        if (stat) labels.push([x1 + 52, y1, stat]);
+        return;
+      }
+      let d, pts;
+      if (t.goto === name) {
+        const src = nodes[name];
+        const xr = src.right - ir.left, yt = src.top - ir.top;
+        pts = [[x1, y1], [x1 + 70, y1], [xr + 70, yt - 50], [xr - 40, yt - 2]];
+      } else {
+        const x2 = tgt.left - ir.left - 2, y2 = tgt.top - ir.top + 19;
+        const dx = Math.max(60, Math.abs(x2 - x1) / 2);
+        pts = [[x1, y1], [x1 + dx, y1], [x2 - dx, y2], [x2, y2]];
+      }
+      d = `M${pts[0]} C${pts[1]} ${pts[2]} ${pts[3]}`;
+      if (stat) labels.push([bez(...pts.map((p) => p[0])), bez(...pts.map((p) => p[1])), stat]);
+      const isElse = !t.if;
+      const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      p.setAttribute("class", "e"); p.setAttribute("d", d); p.setAttribute("fill", "none");
+      p.setAttribute("stroke", isElse ? "var(--edge-else)" : "var(--edge)");
+      p.setAttribute("stroke-width", "2"); p.setAttribute("opacity", ".85");
+      if (isElse) p.setAttribute("stroke-dasharray", "5 4");
+      p.setAttribute("marker-end", isElse ? "url(#arrElse)" : "url(#arr)");
+      svg.append(p);
+    });
+  }
+  // Labels last so they sit on top of every line.
+  for (const [x, y, st] of labels) edgeLabel(x, y, st);
+}
+addEventListener("resize", () => drawEdges());
+
+function autoLayout(rerender = true) {
+  const depth = {}, q = [S.start];
+  if (S.states[S.start]) depth[S.start] = 0;
+  while (q.length) {
+    const n = q.shift();
+    for (const t of S.states[n]?.transitions || []) if (depth[t.goto] == null && S.states[t.goto]) { depth[t.goto] = depth[n] + 1; q.push(t.goto); }
+  }
+  let maxD = Math.max(0, ...Object.values(depth));
+  const cols = {};
+  for (const n of Object.keys(S.states)) {
+    const d = depth[n] ?? ++maxD;
+    (cols[d] = cols[d] || []).push(n);
+  }
+  for (const [d, ns] of Object.entries(cols)) {
+    let y = 70;
+    for (const n of ns) {
+      S.ui.pos[n] = [40 + d * (NODE_W + 110), y];
+      const st = S.states[n];
+      y += 50 + (st.transitions ? st.transitions.length * 58 + 100 : 40);
+    }
+  }
+  if (rerender) { changed(); render(); }
+}
+$("#btnLayout").onclick = () => autoLayout(true);
+
+// ------------------------------------------------------------------ condition editor
+const LEAF_KINDS = {
+  has: "Has mod", count_mods: "Number of mods matching", open_prefixes: "Open prefixes", open_suffixes: "Open suffixes",
+  open_affixes: "Open affixes (prefix + suffix)", prefixes: "Prefix count", suffixes: "Suffix count", total_mods: "Total mods",
+  rarity: "Rarity", stat: "Total of a stat",
+};
+function newLeaf(kind) {
+  switch (kind) {
+    case "has": return { has: {} };
+    case "count_mods": return { count_mods: { match: {}, min: 2 } };
+    case "rarity": return { rarity: "magic" };
+    case "stat": return { stat: { id: "", min: 0 } };
+    case "all": return { all: [] };
+    case "any": return { any: [] };
+    case "count": return { count: { of: [], min: 2 } };
+    case "not": return { not: { has: {} } };
+    default: return { [kind]: { min: 1 } };
+  }
+}
+
+// ---------------------------------------------------------- condition JSON validation
+const GROUP_KINDS = ["all", "any", "count", "not"];
+const RANGE_KINDS = ["prefixes", "suffixes", "open_prefixes", "open_suffixes", "open_affixes", "total_mods"];
+const isObj = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+function checkKeys(o, allowed, where) {
+  if (!isObj(o)) throw new Error(`${where}: expected an object`);
+  for (const k of Object.keys(o)) if (!allowed.includes(k)) throw new Error(`${where}: unknown field "${k}" (allowed: ${allowed.join(", ")})`);
+}
+function checkNum(o, k, where) { if (o[k] !== undefined && typeof o[k] !== "number") throw new Error(`${where}.${k}: expected a number`); }
+function checkRange(r, where) { checkKeys(r, ["min", "max"], where); checkNum(r, "min", where); checkNum(r, "max", where); }
+function checkMatcher(m, where) {
+  checkKeys(m, ["id", "group", "type", "affix", "text", "tier", "values", "fractured"], where);
+  for (const k of ["id", "group", "type", "text"]) if (m[k] !== undefined && typeof m[k] !== "string") throw new Error(`${where}.${k}: expected a string`);
+  if (m.affix !== undefined && !["prefix", "suffix"].includes(m.affix)) throw new Error(`${where}.affix: must be "prefix" or "suffix"`);
+  if (m.tier !== undefined) checkRange(m.tier, where + ".tier");
+  if (m.values !== undefined) { if (!isObj(m.values)) throw new Error(`${where}.values: expected an object`);
+    for (const [s, r] of Object.entries(m.values)) checkRange(r, `${where}.values.${s}`); }
+  if (m.fractured !== undefined && typeof m.fractured !== "boolean") throw new Error(`${where}.fractured: expected true/false`);
+}
+/** Throws an Error describing the first problem; returns nothing if `c` is a valid condition. */
+function validateCond(c, where = "condition") {
+  if (!isObj(c) || Object.keys(c).length !== 1) throw new Error(`${where}: each condition must be an object with exactly one key, e.g. {"has": {...}}`);
+  const [k, v] = Object.entries(c)[0];
+  const w = `${where}.${k}`;
+  switch (k) {
+    case "all": case "any":
+      if (!Array.isArray(v)) throw new Error(`${w}: expected a list`);
+      v.forEach((x, i) => validateCond(x, `${w}[${i}]`)); break;
+    case "not": validateCond(v, w); break;
+    case "count":
+      checkKeys(v, ["of", "min", "max"], w); checkNum(v, "min", w); checkNum(v, "max", w);
+      if (!Array.isArray(v.of)) throw new Error(`${w}.of: expected a list`);
+      if (v.min === undefined && v.max === undefined) throw new Error(`${w}: needs min and/or max`);
+      v.of.forEach((x, i) => validateCond(x, `${w}.of[${i}]`)); break;
+    case "has": checkMatcher(v, w); break;
+    case "count_mods":
+      checkKeys(v, ["match", "min", "max"], w); checkNum(v, "min", w); checkNum(v, "max", w);
+      checkMatcher(v.match ?? {}, w + ".match"); break;
+    case "stat":
+      checkKeys(v, ["id", "min", "max"], w); checkNum(v, "min", w); checkNum(v, "max", w);
+      if (typeof v.id !== "string" || !v.id) throw new Error(`${w}.id: stat id required`); break;
+    case "rarity": if (!["normal", "magic", "rare"].includes(v)) throw new Error(`${w}: must be normal, magic or rare`); break;
+    case "ref": if (typeof v !== "string") throw new Error(`${w}: expected a name`); break;
+    case "always": if (typeof v !== "boolean") throw new Error(`${w}: expected true/false`); break;
+    default:
+      if (RANGE_KINDS.includes(k)) { checkRange(v, w); break; }
+      throw new Error(`${where}: unknown condition "${k}"`);
+  }
+}
+const replaceInPlace = (obj, v) => { for (const k of Object.keys(obj)) delete obj[k]; Object.assign(obj, v); };
+
+/**
+ * Editable JSON for one condition block. Changes apply on blur or Ctrl+Enter,
+ * only if the JSON parses, has a valid shape and the server accepts it for the
+ * current base; otherwise the text reverts to the last good value.
+ */
+function jsonBox(get, set, ctx, rows = 8) {
+  const ta = h("textarea", { class: "jsonedit", spellcheck: "false", rows });
+  const msg = h("div", { class: "small muted" }, "Edit or paste JSON. Applies on leaving the field or Ctrl+Enter; Esc reverts.");
+  const text = () => JSON.stringify(clean(get()), null, 1);
+  ta.value = text();
+  const revert = (err) => { ta.value = text(); msg.className = "small err"; msg.textContent = "Not applied, reverted: " + err; };
+  const commit = () => {
+    if (ta.value.trim() === text().trim()) return Promise.resolve();
+    let parsed;
+    try { parsed = JSON.parse(ta.value); validateCond(parsed); }
+    catch (e) { revert(e.message); return Promise.resolve(); }
+    msg.className = "small muted"; msg.innerHTML = "<span class='spinner'></span> checking against the mod pool…";
+    const p = api("/api/check_cond", { item: { base: S.item.base, ilvl: S.item.ilvl, influences: S.item.influences },
+      cond: parsed, defs: S.defs })
+      .then((r) => {
+        set(parsed);
+        ctx.notify(r.warnings.length ? "Applied with warnings: " + r.warnings.join("; ") : "JSON applied.", r.warnings.length ? "warn" : "ok");
+        ctx.rerender();
+      })
+      .catch((e) => revert(e.message))
+      .finally(() => { if (ctx.pending === p) ctx.pending = null; });
+    ctx.pending = p;
+    return p;
+  };
+  ta.addEventListener("blur", commit);
+  ta.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commit(); }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); ta.value = text(); msg.className = "small muted"; msg.textContent = "Reverted."; }
+  });
+  return h("div", { class: "jsonbox" }, ta, msg);
+}
+const jsonOpen = new WeakSet();
+function jsonToggle(obj, ctx) {
+  return h("button", { class: "ghost" + (jsonOpen.has(obj) ? " on" : ""), title: "Edit this block as JSON (copy / paste)",
+    onclick: () => { jsonOpen.has(obj) ? jsonOpen.delete(obj) : jsonOpen.add(obj); ctx.rerender(); } }, "{ }");
+}
+
+function openCondEditor(cond, onSave, title) {
+  let root = cond ? clone(cond) : { all: [] };
+  const wrap = (c) => (GROUP_KINDS.includes(Object.keys(c)[0]) ? c : { all: [c] });
+  root = wrap(root);
+  const body = h("div", { class: "modal-body" });
+  const banner = h("div", { class: "small", style: "min-height:16px" });
+  let mainOpen = false;
+  const ctx = {
+    pending: null,
+    rerender: null,
+    notify: (text, kind) => {
+      banner.className = "small " + (kind === "warn" ? "warn" : kind === "err" ? "err" : "muted");
+      banner.textContent = text;
+    },
+  };
+  const rerender = () => {
+    const scroll = body.scrollTop;
+    body.innerHTML = "";
+    if (!POOL_IDX) body.append(h("div", { class: "err" }, "Mod list not loaded: " + (poolErr || "check the base item.")));
+    body.append(renderGroup(root, null, rerender, (v) => { root = wrap(v); }, ctx));
+    const det = h("details", { open: mainOpen || null, ontoggle: (e) => { mainOpen = e.target.open; } },
+      h("summary", { class: "muted small" }, "JSON (whole condition, editable)"),
+      jsonBox(() => root, (v) => { root = wrap(v); }, ctx, 14));
+    body.append(det);
+    body.scrollTop = scroll;
+  };
+  ctx.rerender = rerender;
+  const bg = h("div", { class: "modal-bg" });
+  const close = () => bg.remove();
+  const modal = h("div", { class: "modal" },
+    h("div", { class: "modal-head" }, h("h3", {}, "Condition — " + title),
+      h("button", { class: "ghost", onclick: () => { onSave(null); close(); } }, "Make unconditional (else)")),
+    h("div", { style: "padding:0 14px" }, banner),
+    body,
+    h("div", { class: "modal-foot" },
+      h("button", { onclick: close }, "Cancel"),
+      h("button", { class: "primary", onclick: async () => {
+        // A JSON edit may still be validating (the click blurred the field).
+        await new Promise((r) => setTimeout(r, 0));
+        if (ctx.pending) await ctx.pending.catch(() => {});
+        const simplified = simplify(root);
+        onSave(simplified); close();
+      } }, "Save")));
+  bg.append(modal);
+  bg.addEventListener("mousedown", (e) => { if (e.target === bg) close(); });
+  document.body.append(bg);
+  rerender();
+}
+function simplify(c) {
+  const k = Object.keys(c)[0];
+  if ((k === "all" || k === "any") && c[k].length === 1) return simplify(c[k][0]);
+  if (k === "all" && c[k].length === 0) return null;
+  return c;
+}
+
+// Condition blocks use a fixed line layout so boxes don't jump around: the
+// block's kind dropdown and its { } / ✕ buttons share the first line, every
+// other dropdown gets a line of its own, and only min/max inputs share a line.
+const cline = (...kids) => h("div", { class: "cl-line" }, ...kids);
+const spacer = () => h("span", { style: "flex:1" });
+function rangeLine(o, label) {
+  return cline(h("span", { class: "cl-label", title: label || "" }, label || ""),
+    h("label", {}, "min"), h("input", { type: "number", step: "any", placeholder: "min", value: o.min ?? "",
+      oninput: (e) => setOpt(o, "min", num(e.target.value)) }),
+    h("label", {}, "max"), h("input", { type: "number", step: "any", placeholder: "max", value: o.max ?? "",
+      oninput: (e) => setOpt(o, "max", num(e.target.value)) }));
+}
+
+function renderGroup(c, onRemove, rerender, setSelf, ctx) {
+  const k = Object.keys(c)[0];
+  const box = h("div", { class: "cgroup " + k });
+  const kindSel = h("select", { class: "cl-select", onchange: (e) => {
+      const nk = e.target.value;
+      const kids = k === "not" ? [c.not] : k === "count" ? c.count.of : c[k];
+      delete c[k];
+      if (nk === "not") c.not = kids[0] || { has: {} };
+      else if (nk === "count") c.count = { of: kids, min: Math.min(2, Math.max(1, kids.length)) };
+      else c[nk] = kids;
+      rerender();
+    } },
+    [["all", "ALL of these"], ["any", "ANY of these"], ["count", "AT LEAST / AT MOST n of these"], ["not", "NOT"]]
+      .map(([v, l]) => h("option", { value: v, selected: v === k || null }, l)));
+  const head = cline(kindSel, spacer(), jsonToggle(c, ctx),
+    onRemove ? h("button", { class: "ghost", title: "Remove group", onclick: onRemove }, "✕") : null);
+  head.classList.add("ghead");
+  box.append(head);
+  if (k === "count") box.append(rangeLine(c.count, "number of conditions below that hold"));
+  if (jsonOpen.has(c)) box.append(jsonBox(() => c, setSelf, ctx));
+
+  const kids = k === "not" ? [c.not] : k === "count" ? c.count.of : c[k];
+  const setKid = (i, v) => { if (k === "not") c.not = v; else kids[i] = v; };
+  const removeKid = (i) => { if (k === "not") c.not = { has: {} }; else kids.splice(i, 1); rerender(); };
+  kids.forEach((kid, i) => {
+    const kk = Object.keys(kid)[0];
+    if (GROUP_KINDS.includes(kk)) box.append(renderGroup(kid, () => removeKid(i), rerender, (v) => replaceInPlace(kid, v), ctx));
+    else box.append(renderLeaf(kid, (v) => { setKid(i, v); rerender(); }, () => removeKid(i), rerender, ctx));
+  });
+  if (k !== "not") {
+    const add = h("div", { class: "addrow" });
+    add.append(h("button", { onclick: () => { kids.push({ has: {} }); rerender(); } }, "+ mod"));
+    add.append(h("button", { onclick: () => { kids.push({ any: [{ has: {} }] }); rerender(); } }, "+ group"));
+    const other = h("select", { onchange: (e) => { if (e.target.value) { kids.push(newLeaf(e.target.value)); rerender(); } } },
+      h("option", { value: "" }, "+ other…"),
+      Object.entries(LEAF_KINDS).filter(([v]) => v !== "has").map(([v, l]) => h("option", { value: v }, l)));
+    add.append(other);
+    box.append(add);
+  }
+  return box;
+}
+function setOpt(o, k, v) { if (v === undefined) delete o[k]; else o[k] = v; }
+
+function renderLeaf(c, replace, remove, rerender, ctx) {
+  const k = Object.keys(c)[0];
+  const row = h("div", { class: "cleaf" });
+  const kindSel = h("select", { class: "cl-select", onchange: (e) => replace(newLeaf(e.target.value)) },
+    Object.entries(LEAF_KINDS).map(([v, l]) => h("option", { value: v, selected: v === k || null }, l)));
+  row.append(cline(kindSel, spacer(), jsonToggle(c, ctx), h("button", { class: "ghost", title: "Remove", onclick: remove }, "✕")));
+
+  if (k === "has" || k === "count_mods") {
+    if (k === "count_mods") row.append(rangeLine(c.count_mods, "number of matching mods"));
+    row.append(...matcherLines(k === "has" ? c.has : c.count_mods.match, rerender));
+  } else if (k === "rarity") {
+    row.append(cline(h("select", { class: "cl-select", onchange: (e) => { c.rarity = e.target.value; } },
+      ["normal", "magic", "rare"].map((r) => h("option", { value: r, selected: r === c.rarity || null }, r)))));
+  } else if (k === "stat") {
+    const stats = POOL ? [...new Set(POOL.mods.flatMap((m) => m.stats.map((s) => s.id)))].sort() : [];
+    row.append(cline(h("select", { class: "cl-select", onchange: (e) => { c.stat.id = e.target.value; } },
+      h("option", { value: "" }, "choose stat…"),
+      stats.map((s) => h("option", { value: s, selected: s === c.stat.id || null }, s)))));
+    row.append(rangeLine(c.stat, "summed over all mods"));
+  } else {
+    row.append(rangeLine(c[k], LEAF_KINDS[k].toLowerCase()));
+  }
+  if (jsonOpen.has(c)) row.append(jsonBox(() => c, (v) => replaceInPlace(c, v), ctx, 5));
+  return row;
+}
+
+function matcherLines(m, rerender) {
+  const t = m.type && POOL_IDX ? POOL_IDX.typeOf(m.type, m.affix) : null;
+  const mod = m.id && POOL_IDX ? POOL_IDX.byId.get(m.id) : null;
+  if (!(m.type || m.id || m.text)) {
+    const host = h("div", { class: "ac" });
+    const ac = makeAutocomplete(host, {
+      placeholder: "Search affixes, e.g. \"duration\", \"bleed\", \"life\"…",
+      search: async (q) => searchMods(q),
+      renderItem: renderModOption,
+      onPick: (o) => {
+        for (const key of Object.keys(m)) delete m[key];
+        if (o.kind === "type") { m.type = o.type; m.affix = o.affix; }
+        else { m.id = o.mod.id; }
+        rerender();
+      },
+    });
+    setTimeout(() => ac.focus(), 0);
+    return [cline(host)];
+  }
+  const lines = [];
+  const affix = (t && t.affix) || (mod && mod.affix) || m.affix;
+  const desc = h("div", { class: "chosen" },
+    affix ? h("span", { class: "pill " + (affix === "prefix" ? "P" : "S") }, affix === "prefix" ? "P" : "S") : null, " ",
+    h("span", { class: "t" }, mod ? `T${mod.tier} ` + mod.clean.replace(/\n/g, " / ") : t ? t.text : (m.type || ("text contains \"" + m.text + "\""))),
+    h("div", { class: "muted small" }, mod ? `exact mod ${mod.id}` : t ? `${t.type} · ${fmt(t.pct)}% of ${t.affix} weight` :
+      h("span", { class: "warn" }, "not found on this base")));
+  lines.push(cline(desc, h("button", { class: "ghost", title: "Choose a different affix", onclick: () => {
+    for (const key of Object.keys(m)) delete m[key]; rerender(); } }, "change")));
+  if (!m.id) {
+    const n = t ? t.tierCount : 10;
+    lines.push(cline(h("select", { class: "cl-select", title: "Tier (T1 = best)", onchange: (e) => {
+        const v = num(e.target.value); if (v) m.tier = { max: v }; else delete m.tier; rerender();
+      } },
+      h("option", { value: "" }, "any tier"),
+      Array.from({ length: n }, (_, i) => i + 1).map((i) => {
+        const tm = t && t.mods.find((x) => x.tier === i);
+        const avail = t ? t.mods.filter((x) => x.tier <= i).length : 0;
+        const label = i === 1 ? "T1 only" : `T1–T${i}`;
+        return h("option", { value: i, selected: m.tier && m.tier.max === i && m.tier.min == null || null },
+          label + (t && !avail ? " (none at this ilvl)" : tm ? " — " + tm.clean.replace(/\n.*/s, "") : ""));
+      }))));
+  }
+  const stats = t ? t.stats : mod ? mod.stats : [];
+  if (stats.length) {
+    m.values = m.values || {};
+    lines.push(cline(h("span", { class: "muted small" }, "value thresholds (optional)")));
+    for (const s of stats) {
+      const r = m.values[s.id] || {};
+      const commit = () => { if (r.min == null && r.max == null) delete m.values[s.id]; else m.values[s.id] = r; };
+      const line = rangeLine(r, `${s.id} (${s.min}…${s.max})`);
+      line.querySelectorAll("input").forEach((inp) => inp.addEventListener("input", commit));
+      lines.push(line);
+    }
+  }
+  return lines;
+}
+
+// ------------------------------------------------------------------ run
+$("#btnRun").onclick = async () => {
+  const btn = $("#btnRun"), rb = $("#resultBody");
+  btn.disabled = true;
+  rb.innerHTML = ""; rb.append(h("span", { class: "spinner" }), " simulating…");
+  if (!S.start || !S.states[S.start] || S.states[S.start].outcome != null) {
+    rb.innerHTML = ""; rb.append(h("div", { class: "err" }, "No start state: add a state (not an outcome) and pick it under Start."));
+    btn.disabled = false; return;
+  }
+  const strategy = clean(toStrategy());
+  const seedTxt = $("#seed").value.trim();
+  const sig = structureSig();
+  try {
+    const r = await api("/api/sim", { strategy, runs: S.ui.runs || 100000, seed: seedTxt ? +seedTxt : undefined });
+    EDGE_STATS = { sig, runs: r.runs, edges: r.edges || {} };
+    drawEdges();
+    showResults(r);
+  } catch (e) {
+    rb.innerHTML = ""; rb.append(h("div", { class: "err" }, e.message));
+  } finally { btn.disabled = false; }
+};
+// Drop empty values maps etc. before sending.
+function clean(x) {
+  if (Array.isArray(x)) return x.map(clean);
+  if (x && typeof x === "object") {
+    const o = {};
+    for (const [k, v] of Object.entries(x)) {
+      if (k === "values" && v && !Object.keys(v).length) continue;
+      if (k === "if" && v == null) continue;
+      o[k] = k === "ui" ? v : clean(v);
+    }
+    return o;
+  }
+  return x;
+}
+
+function showResults(r) {
+  const rb = $("#resultBody"); rb.innerHTML = "";
+  rb.append(h("div", { class: "muted small" },
+    `${fmt(r.runs, 0)} runs in ${fmt(r.elapsed_ms, 0)} ms on ${r.threads} threads (${fmt(r.runs_per_sec, 0)} runs/s) · seed ${r.seed}`));
+  for (const w of r.warnings) rb.append(h("div", { class: "warn small" }, "⚠ " + w));
+  const unit = r.has_prices ? "cost" : "currency items";
+  for (const e of r.ends) {
+    const tbl = h("table");
+    const rowT = (a, b) => tbl.append(h("tr", {}, h("td", { class: "muted" }, a), h("td", {}, b)));
+    if (e.kind === "outcome") {
+      for (const [c, v] of Object.entries(e.currency_per_occurrence)) rowT(`${c} per ${e.label}`, fmt(v));
+      if (e.cost_per != null) rowT(`total ${unit} per ${e.label}`, fmt(e.cost_per));
+    }
+    rowT(`${unit} in these runs (mean)`, fmt(e.mean_cost));
+    if (e.p50 != null) rowT("p50 / p90 / p99", `${fmt(e.p50, 1)} / ${fmt(e.p90, 1)} / ${fmt(e.p99, 1)}`);
+    rowT("mean steps", fmt(e.mean_steps, 1));
+    rb.append(h("div", { class: "end" + (e.kind === "error" ? " error" : "") },
+      h("h4", {}, h("span", {}, e.label), h("span", { class: "big" }, fmt(e.pct, 3) + "%")),
+      h("div", { class: "muted small" }, `${fmt(e.count, 0)} runs`), tbl,
+      e.sample ? h("div", { class: "sample" }, "sample: " + e.sample) : null));
+  }
+}
+
+// ------------------------------------------------------------------ import / export
+function ioModal(title, text, onOk) {
+  const ta = h("textarea", { class: "io", spellcheck: "false" }); ta.value = text;
+  const bg = h("div", { class: "modal-bg" });
+  const close = () => bg.remove();
+  bg.append(h("div", { class: "modal" }, h("div", { class: "modal-head" }, h("h3", {}, title)),
+    h("div", { class: "modal-body" }, ta),
+    h("div", { class: "modal-foot" },
+      onOk ? null : h("button", { onclick: () => { navigator.clipboard?.writeText(ta.value); } }, "Copy"),
+      onOk ? null : h("button", { onclick: () => {
+        const a = h("a", { href: URL.createObjectURL(new Blob([ta.value], { type: "application/json" })), download: "strategy.json" });
+        a.click(); } }, "Download"),
+      h("button", { onclick: close }, onOk ? "Cancel" : "Close"),
+      onOk ? h("button", { class: "primary", onclick: async (e) => { const b = e.target; b.disabled = true; try { await onOk(ta.value); close(); } catch (err) { alert(err.message); } finally { b.disabled = false; } } }, "Load") : null)));
+  document.body.append(bg);
+  ta.focus();
+}
+$("#btnExport").onclick = () => ioModal("Export strategy (works with `craftinator sim`)", JSON.stringify(clean(toStrategy()), null, 2));
+$("#btnImport").onclick = () => ioModal("Import strategy JSON (ours, or a Craft of Exile simulator export)", "", async (txt) => {
+  const j = JSON.parse(txt);
+  if (!confirmDiscard()) return;
+  if (j.config && j.settings) {
+    // Craft of Exile export: the server translates it.
+    const r = await api("/api/import_coe", j);
+    load(r.strategy); changed();
+    const rb = $("#resultBody"); rb.innerHTML = "";
+    rb.append(h("div", { class: "small" }, h("b", {}, "Imported from Craft of Exile"),
+      h("ul", { class: "notes" }, r.notes.map((n) => h("li", {}, n)))));
+    return;
+  }
+  if (!j.states || !j.item) throw new Error("not a strategy file (needs item and states)");
+  for (const st of Object.values(j.states)) if (st.transitions) st.transitions.forEach((t) => { t.if = t.if || null; });
+  // An imported file isn't linked to a saved file until you save it.
+  if (j.ui) delete j.ui.savedAs;
+  load(j); changed();
+});
+$("#btnTemplate").onclick = () => { if (confirmDiscard() && confirm("Replace the current strategy with the flask alt/aug template?")) { load(template()); changed(); } };
+$("#btnNew").onclick = () => { if (confirmDiscard() && confirm("Start a new empty strategy?")) { load(blank()); changed(); } };
+
+// ------------------------------------------------------------------ saved strategies
+// Files live in the server's strategies folder (default ~/Documents/craftinator).
+// S.ui.name is the name in the header; S.ui.savedAs is the file this strategy
+// was last opened from / saved to; S.ui.dirty marks unsaved edits.
+function updateSaveState() {
+  const el = $("#saveState");
+  const nameIn = $("#stratName");
+  if (document.activeElement !== nameIn) nameIn.value = S.ui.name || "";
+  if (!S.ui.savedAs) { el.textContent = "not saved yet"; el.className = "muted small"; }
+  else if (S.ui.dirty) { el.textContent = `● unsaved changes (${S.ui.savedAs})`; el.className = "warn small"; }
+  else { el.textContent = `saved as ${S.ui.savedAs}`; el.className = "muted small"; }
+}
+function confirmDiscard() {
+  return !(S.ui.savedAs && S.ui.dirty) || confirm(`"${S.ui.savedAs}" has unsaved changes. Discard them?`);
+}
+$("#stratName").addEventListener("input", (e) => { S.ui.name = e.target.value; changed(); });
+$("#stratName").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); saveStrategy(); } });
+
+async function saveStrategy() {
+  let name = (S.ui.name || "").trim();
+  if (!name) {
+    name = (prompt("Name this strategy:", S.item.base ? `${S.item.base} craft` : "") || "").trim();
+    if (!name) return;
+  }
+  const send = (overwrite) => {
+    const ui = { ...S.ui, name, dirty: false };
+    delete ui.savedAs;
+    return api("/api/strategies/save", { name, overwrite, strategy: { ...clean(toStrategy()), ui } });
+  };
+  let r;
+  try {
+    // Saving over the file we opened is a normal save; anything else must not clobber silently.
+    r = await send(S.ui.savedAs === name);
+  } catch (e) {
+    if (!e.message.startsWith("exists:")) { alert("Save failed: " + e.message); return; }
+    if (!confirm(`A strategy named "${name}" already exists. Replace it?`)) return;
+    try { r = await send(true); } catch (e2) { alert("Save failed: " + e2.message); return; }
+  }
+  S.ui.name = r.name; S.ui.savedAs = r.name; S.ui.dirty = false;
+  save(); updateSaveState();
+  const el = $("#saveState"); el.title = r.path;
+}
+$("#btnSave").onclick = saveStrategy;
+addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); saveStrategy(); }
+});
+
+function timeAgo(secs) {
+  const d = Date.now() / 1000 - secs;
+  if (d < 60) return "just now";
+  if (d < 3600) return `${Math.floor(d / 60)} min ago`;
+  if (d < 86400) return `${Math.floor(d / 3600)} h ago`;
+  if (d < 86400 * 30) return `${Math.floor(d / 86400)} d ago`;
+  return new Date(secs * 1000).toLocaleDateString();
+}
+async function openBrowser() {
+  const bg = h("div", { class: "modal-bg" });
+  const close = () => bg.remove();
+  const filter = h("input", { placeholder: "Filter by name or base…", style: "flex:1" });
+  const list = h("div", { class: "browse" });
+  const head = h("div", { class: "muted small" }, "loading…");
+  let data = null;
+  const draw = () => {
+    list.innerHTML = "";
+    const q = filter.value.trim().toLowerCase();
+    const rows = data.strategies.filter((s) => !q || s.name.toLowerCase().includes(q) || s.base.toLowerCase().includes(q));
+    if (!rows.length) list.append(h("div", { class: "muted", style: "padding:12px" },
+      data.strategies.length ? "No match." : "No saved strategies yet. Name one in the header and press Save."));
+    for (const s of rows) {
+      const open = async () => {
+        if (!confirmDiscard()) return;
+        try {
+          const r = await api("/api/strategies/load?name=" + encodeURIComponent(s.name));
+          const strat = r.strategy;
+          strat.ui = { ...(strat.ui || {}), name: s.name, savedAs: s.name, dirty: false };
+          load(strat);
+          S.ui.dirty = false; save(); updateSaveState();
+          close();
+        } catch (e) { alert("Could not open: " + e.message); }
+      };
+      list.append(h("div", { class: "brow" + (s.name === S.ui.savedAs ? " current" : ""), ondblclick: open },
+        h("div", { class: "bname" }, h("div", {}, s.name),
+          h("div", { class: "muted small" }, s.valid ? `${s.base} · ${s.states} states` : h("span", { class: "err" }, "not a valid strategy file"))),
+        h("div", { class: "muted small", style: "width:90px;text-align:right" }, timeAgo(s.modified)),
+        h("button", { onclick: open, disabled: !s.valid || null }, "Open"),
+        h("button", { class: "ghost", title: "Delete this file", onclick: async () => {
+          if (!confirm(`Delete "${s.name}" permanently?`)) return;
+          try { await api("/api/strategies/delete", { name: s.name }); }
+          catch (e) { alert(e.message); return; }
+          if (S.ui.savedAs === s.name) { delete S.ui.savedAs; save(); updateSaveState(); }
+          data = await api("/api/strategies"); draw();
+        } }, "✕")));
+    }
+  };
+  filter.addEventListener("input", () => data && draw());
+  bg.append(h("div", { class: "modal" },
+    h("div", { class: "modal-head" }, h("h3", {}, "Saved strategies"), filter),
+    h("div", { class: "modal-body" }, head, list),
+    h("div", { class: "modal-foot" }, h("button", { onclick: close }, "Close"))));
+  bg.addEventListener("mousedown", (e) => { if (e.target === bg) close(); });
+  document.body.append(bg);
+  filter.focus();
+  try {
+    data = await api("/api/strategies");
+    head.textContent = "Folder: " + data.dir;
+    draw();
+  } catch (e) { head.className = "err"; head.textContent = e.message; }
+}
+$("#btnOpen").onclick = openBrowser;
+
+// ------------------------------------------------------------------ boot
+(function boot() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem("craftinator.strategy") || "null"); } catch { }
+  load(saved && saved.states ? saved : template());
+})();
+</script>
+</body>
+</html>

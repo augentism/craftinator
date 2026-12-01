@@ -1,0 +1,279 @@
+//! The mod pool for one (base, item level, influences) combination, with
+//! precomputed weights for every combination of "dynamic" tags (tags that
+//! mods add to an item, e.g. `has_attack_mod`, which change other mods' weights).
+
+use crate::rules::Rules;
+use anyhow::{bail, Result};
+use craft_data::{Affix, Db, Influence, ModDef};
+use std::collections::{HashMap, HashSet};
+
+pub const MAX_STATS: usize = 4;
+pub const MAX_MOD_GROUPS: usize = 4;
+const GROUP_WORDS: usize = 8;
+pub const MAX_GROUPS: usize = GROUP_WORDS * 64;
+pub const MAX_DYN_TAGS: usize = 10;
+
+/// Bitset over pool-local mod group ids.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Debug)]
+pub struct GroupSet([u64; GROUP_WORDS]);
+
+impl GroupSet {
+    #[inline]
+    pub fn insert(&mut self, g: u16) {
+        self.0[(g >> 6) as usize] |= 1u64 << (g & 63);
+    }
+    #[inline]
+    pub fn contains(&self, g: u16) -> bool {
+        (self.0[(g >> 6) as usize] >> (g & 63)) & 1 == 1
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StatRoll {
+    pub stat: u32,
+    pub min: i32,
+    pub max: i32,
+}
+
+#[derive(Clone, Debug)]
+pub struct PoolMod {
+    /// Index into `Db::mods`.
+    pub def: u32,
+    pub affix: Affix,
+    pub level: u32,
+    groups: [u16; MAX_MOD_GROUPS],
+    n_groups: u8,
+    /// 1 = best. Computed among mods of the same type that can spawn on this
+    /// base, ignoring item level (so T1 always means the true top tier).
+    pub tier: u8,
+    pub tier_count: u8,
+    /// Dynamic tags this mod adds to the item (bitmask over `Pool::dyn_tags`).
+    pub adds: u16,
+    stats: [StatRoll; MAX_STATS],
+    n_stats: u8,
+}
+
+impl PoolMod {
+    #[inline]
+    pub fn groups(&self) -> &[u16] {
+        &self.groups[..self.n_groups as usize]
+    }
+    #[inline]
+    pub fn stats(&self) -> &[StatRoll] {
+        &self.stats[..self.n_stats as usize]
+    }
+    #[inline]
+    pub fn stat_slot(&self, stat: u32) -> Option<usize> {
+        self.stats().iter().position(|s| s.stat == stat)
+    }
+    #[inline]
+    pub fn blocked_by(&self, gs: &GroupSet) -> bool {
+        self.groups().iter().any(|&g| gs.contains(g))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Pool {
+    pub base: usize,
+    pub ilvl: u32,
+    pub influences: Vec<Influence>,
+    pub dyn_tags: Vec<u32>,
+    pub mods: Vec<PoolMod>,
+    /// Flattened `[mask][mod]` weight table.
+    weights: Vec<u32>,
+    /// Pool-local group id -> `Db::groups` id.
+    pub group_ids: Vec<u32>,
+    by_def: HashMap<u32, u16>,
+    pub rules: Rules,
+    pub max_prefix: u8,
+    pub max_suffix: u8,
+    pub is_jewel: bool,
+}
+
+impl Pool {
+    pub fn build(db: &Db, base_name: &str, ilvl: u32, influences: &[Influence], rules: Rules) -> Result<Pool> {
+        let base_idx = db.find_base(base_name)?;
+        let base = &db.bases[base_idx];
+
+        let mut tags: HashSet<u32> = base.tags.iter().copied().collect();
+        for &inf in influences {
+            match db.influence_tag(&base.item_class, inf) {
+                Some(t) => {
+                    tags.insert(t);
+                }
+                None => bail!("{} ({}) cannot have {} influence", base.name, base.item_class, inf.name()),
+            }
+        }
+
+        let cands: Vec<u32> = (0..db.mods.len() as u32)
+            .filter(|&i| {
+                let m = &db.mods[i as usize];
+                m.domain == base.domain && !m.essence_only
+            })
+            .collect();
+
+        // Dynamic tags: added by some candidate AND referenced by some candidate's weights.
+        let mut added = HashSet::new();
+        let mut mentioned = HashSet::new();
+        for &i in &cands {
+            let m = &db.mods[i as usize];
+            added.extend(m.adds_tags.iter().copied());
+            mentioned.extend(m.spawn.iter().chain(&m.gen).map(|x| x.0));
+        }
+        let mut dyn_tags: Vec<u32> =
+            added.intersection(&mentioned).filter(|t| !tags.contains(t)).copied().collect();
+        dyn_tags.sort_unstable();
+        if dyn_tags.len() > MAX_DYN_TAGS {
+            bail!("too many dynamic tags ({}) for {}", dyn_tags.len(), base.name);
+        }
+        let n_masks = 1usize << dyn_tags.len();
+
+        let weight_of = |m: &ModDef, mask: usize| -> u32 {
+            let has = |t: u32| {
+                tags.contains(&t)
+                    || dyn_tags.iter().enumerate().any(|(b, &d)| d == t && (mask >> b) & 1 == 1)
+            };
+            let sw = m.spawn.iter().find(|(t, _)| has(*t)).map_or(0, |x| x.1);
+            if sw == 0 {
+                return 0;
+            }
+            let gw = m.gen.iter().find(|(t, _)| has(*t)).map_or(100, |x| x.1);
+            (sw as u64 * gw as u64 / 100) as u32
+        };
+
+        let mut kept: Vec<(u32, Vec<u32>)> = Vec::new();
+        for &i in &cands {
+            let m = &db.mods[i as usize];
+            let ws: Vec<u32> = (0..n_masks).map(|k| weight_of(m, k)).collect();
+            if ws.iter().any(|&w| w > 0) {
+                kept.push((i, ws));
+            }
+        }
+
+        // Tiers among all spawnable mods of the same type, before the ilvl filter.
+        let mut by_type: HashMap<(u32, Affix), Vec<u32>> = HashMap::new();
+        for (i, _) in &kept {
+            let m = &db.mods[*i as usize];
+            by_type.entry((m.mod_type, m.affix)).or_default().push(*i);
+        }
+        let mut tier_of: HashMap<u32, (u8, u8)> = HashMap::new();
+        for v in by_type.values_mut() {
+            v.sort_by(|&a, &b| {
+                let (ma, mb) = (&db.mods[a as usize], &db.mods[b as usize]);
+                mb.level.cmp(&ma.level).then_with(|| ma.id.cmp(&mb.id))
+            });
+            let n = v.len().min(255) as u8;
+            for (rank, &i) in v.iter().enumerate() {
+                tier_of.insert(i, ((rank + 1).min(255) as u8, n));
+            }
+        }
+
+        kept.retain(|(i, _)| db.mods[*i as usize].level <= ilvl);
+        kept.sort_by(|(a, _), (b, _)| {
+            let (ma, mb) = (&db.mods[*a as usize], &db.mods[*b as usize]);
+            (ma.affix, db.types.name(ma.mod_type), tier_of[a].0)
+                .cmp(&(mb.affix, db.types.name(mb.mod_type), tier_of[b].0))
+        });
+        if kept.len() > u16::MAX as usize {
+            bail!("pool too large");
+        }
+
+        let mut group_local: HashMap<u32, u16> = HashMap::new();
+        let mut group_ids = Vec::new();
+        let mut mods = Vec::with_capacity(kept.len());
+        for (i, _) in &kept {
+            let m = &db.mods[*i as usize];
+            if m.groups.len() > MAX_MOD_GROUPS {
+                bail!("mod {} has {} groups (max {MAX_MOD_GROUPS})", m.id, m.groups.len());
+            }
+            if m.stats.len() > MAX_STATS {
+                bail!("mod {} has {} stats (max {MAX_STATS})", m.id, m.stats.len());
+            }
+            let mut groups = [0u16; MAX_MOD_GROUPS];
+            for (k, g) in m.groups.iter().enumerate() {
+                let next = group_local.len() as u16;
+                groups[k] = *group_local.entry(*g).or_insert_with(|| {
+                    group_ids.push(*g);
+                    next
+                });
+            }
+            let mut stats = [StatRoll::default(); MAX_STATS];
+            for (k, s) in m.stats.iter().enumerate() {
+                stats[k] = StatRoll { stat: s.stat, min: s.min, max: s.max };
+            }
+            let mut adds = 0u16;
+            for t in &m.adds_tags {
+                if let Some(b) = dyn_tags.iter().position(|d| d == t) {
+                    adds |= 1 << b;
+                }
+            }
+            let (tier, tier_count) = tier_of[i];
+            mods.push(PoolMod {
+                def: *i,
+                affix: m.affix,
+                level: m.level,
+                groups,
+                n_groups: m.groups.len() as u8,
+                tier,
+                tier_count,
+                adds,
+                stats,
+                n_stats: m.stats.len() as u8,
+            });
+        }
+        if group_ids.len() > MAX_GROUPS {
+            bail!("too many mod groups ({}) for {}", group_ids.len(), base.name);
+        }
+
+        let n = kept.len();
+        let mut weights = vec![0u32; n_masks * n];
+        for (j, (_, ws)) in kept.iter().enumerate() {
+            for (mask, &w) in ws.iter().enumerate() {
+                weights[mask * n + j] = w;
+            }
+        }
+        let by_def = mods.iter().enumerate().map(|(j, pm)| (pm.def, j as u16)).collect();
+
+        let domain = db.domains.name(base.domain);
+        let is_jewel = domain == "jewel" || domain == "abyss_jewel";
+        let cap = if is_jewel { 2 } else { 3 };
+        Ok(Pool {
+            base: base_idx,
+            ilvl,
+            influences: influences.to_vec(),
+            dyn_tags,
+            mods,
+            weights,
+            group_ids,
+            by_def,
+            max_prefix: rules.max_prefixes.unwrap_or(cap),
+            max_suffix: rules.max_suffixes.unwrap_or(cap),
+            is_jewel,
+            rules,
+        })
+    }
+
+    /// Spawn weights for every pool mod given the item's dynamic-tag mask.
+    #[inline]
+    pub fn weights(&self, mask: u16) -> &[u32] {
+        let n = self.mods.len();
+        let s = mask as usize * n;
+        &self.weights[s..s + n]
+    }
+
+    pub fn lookup(&self, db: &Db, id: &str) -> Option<u16> {
+        self.by_def.get(db.mod_index.get(id)?).copied()
+    }
+
+    pub fn def<'a>(&self, db: &'a Db, pm: u16) -> &'a ModDef {
+        &db.mods[self.mods[pm as usize].def as usize]
+    }
+
+    pub fn rare_mod_count(&self) -> &[(u8, u32)] {
+        if self.is_jewel {
+            &self.rules.jewel_rare_mod_count
+        } else {
+            &self.rules.rare_mod_count
+        }
+    }
+}

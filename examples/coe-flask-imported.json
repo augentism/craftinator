@@ -1,0 +1,203 @@
+{
+  "item": {
+    "base": "Diamond Flask",
+    "ilvl": 83,
+    "rarity": "normal"
+  },
+  "max_steps": 1000000,
+  "start": "1_transmutation",
+  "states": {
+    "1_transmutation": {
+      "do": [
+        "transmutation"
+      ],
+      "note": "Craft of Exile step 1",
+      "transitions": [
+        {
+          "goto": "success",
+          "if": {
+            "all": [
+              {
+                "count": {
+                  "min": 1,
+                  "of": [
+                    {
+                      "has": {
+                        "affix": "prefix",
+                        "type": "FlaskChanceRechargeOnCrit"
+                      }
+                    },
+                    {
+                      "has": {
+                        "affix": "prefix",
+                        "type": "FlaskEffectReducedDuration"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "has": {
+                  "affix": "suffix",
+                  "tier": {
+                    "max": 1
+                  },
+                  "type": "FlaskBuffCriticalWhileHealing"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "goto": "2_check"
+        }
+      ]
+    },
+    "2_check": {
+      "note": "Craft of Exile step 2",
+      "transitions": [
+        {
+          "goto": "3_augmentation",
+          "if": {
+            "all": [
+              {
+                "count": {
+                  "min": 1,
+                  "of": [
+                    {
+                      "has": {
+                        "affix": "prefix",
+                        "type": "FlaskChanceRechargeOnCrit"
+                      }
+                    },
+                    {
+                      "has": {
+                        "affix": "prefix",
+                        "type": "FlaskEffectReducedDuration"
+                      }
+                    },
+                    {
+                      "has": {
+                        "affix": "suffix",
+                        "tier": {
+                          "max": 1
+                        },
+                        "type": "FlaskBuffCriticalWhileHealing"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "open_affixes": {
+                  "min": 1
+                }
+              }
+            ]
+          }
+        },
+        {
+          "goto": "4_alteration"
+        }
+      ]
+    },
+    "3_augmentation": {
+      "do": [
+        "augmentation"
+      ],
+      "note": "Craft of Exile step 3",
+      "transitions": [
+        {
+          "goto": "success",
+          "if": {
+            "all": [
+              {
+                "count": {
+                  "min": 1,
+                  "of": [
+                    {
+                      "has": {
+                        "affix": "prefix",
+                        "type": "FlaskChanceRechargeOnCrit"
+                      }
+                    },
+                    {
+                      "has": {
+                        "affix": "prefix",
+                        "type": "FlaskEffectReducedDuration"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "has": {
+                  "affix": "suffix",
+                  "tier": {
+                    "max": 1
+                  },
+                  "type": "FlaskBuffCriticalWhileHealing"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "goto": "4_alteration"
+        }
+      ]
+    },
+    "4_alteration": {
+      "do": [
+        "alteration"
+      ],
+      "note": "Craft of Exile step 4",
+      "transitions": [
+        {
+          "goto": "success",
+          "if": {
+            "all": [
+              {
+                "count": {
+                  "min": 1,
+                  "of": [
+                    {
+                      "has": {
+                        "affix": "prefix",
+                        "type": "FlaskChanceRechargeOnCrit"
+                      }
+                    },
+                    {
+                      "has": {
+                        "affix": "prefix",
+                        "type": "FlaskEffectReducedDuration"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "has": {
+                  "affix": "suffix",
+                  "tier": {
+                    "max": 1
+                  },
+                  "type": "FlaskBuffCriticalWhileHealing"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "goto": "2_check"
+        }
+      ]
+    },
+    "success": {
+      "outcome": "success"
+    }
+  },
+  "ui": {
+    "imported_from": "craftofexile"
+  }
+}

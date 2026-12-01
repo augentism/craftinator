@@ -1,0 +1,292 @@
+//! `craftinator serve`: local web UI (strategy flowchart editor) backed by the
+//! native multi-threaded engine.
+
+use anyhow::{anyhow, bail, Context, Result};
+use craft_data::{Affix, Db, Influence};
+use craft_engine::currency::Currency;
+use craft_engine::display::item_block;
+use craft_engine::pool::Pool;
+use craft_engine::rules::Rules;
+use craft_engine::strategy::{RunEnd, Strategy, StrategyFile};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tiny_http::{Header, Method, Response, Server};
+
+const INDEX_HTML: &str = include_str!("../web/index.html");
+const CRAFTABLE_DOMAINS: [&str; 4] = ["item", "flask", "jewel", "abyss_jewel"];
+
+pub fn serve(db: &Db, addr: &str, coe_path: &std::path::Path, store: &crate::store::Store) -> Result<()> {
+    let mut coe: Option<crate::coe::CoeData> = None;
+    let server = Server::http(addr).map_err(|e| anyhow!("cannot listen on {addr}: {e}"))?;
+    eprintln!("craftinator UI running at http://{addr}  (Ctrl+C to stop)");
+    eprintln!("saved strategies: {}", store.dir().display());
+    for mut req in server.incoming_requests() {
+        let url = req.url().to_string();
+        let (path, query) = url.split_once('?').unwrap_or((url.as_str(), ""));
+        let mut body = String::new();
+        if *req.method() == Method::Post {
+            if let Err(e) = req.as_reader().read_to_string(&mut body) {
+                eprintln!("read error: {e}");
+                continue;
+            }
+        }
+        let res: Result<Value> = match (req.method(), path) {
+            (Method::Get, "/") | (Method::Get, "/index.html") => {
+                let r = Response::from_string(INDEX_HTML).with_header(header("text/html; charset=utf-8"));
+                let _ = req.respond(r);
+                continue;
+            }
+            (Method::Get, "/api/bases") => Ok(bases(db, &query_param(query, "q").unwrap_or_default())),
+            (Method::Post, "/api/pool") => pool_info(db, &body),
+            (Method::Post, "/api/sim") => sim(db, &body),
+            (Method::Post, "/api/check_cond") => check_cond(db, &body),
+            (Method::Post, "/api/import_coe") => (|| -> Result<Value> {
+                if coe.is_none() {
+                    coe = Some(crate::coe::CoeData::load(coe_path)?);
+                }
+                let imp = crate::coe::import(db, coe.as_ref().unwrap(), &body)?;
+                Ok(json!({ "strategy": imp.strategy, "notes": imp.notes }))
+            })(),
+            (Method::Get, "/api/strategies") => store.list(),
+            (Method::Get, "/api/strategies/load") => query_param(query, "name")
+                .ok_or_else(|| anyhow!("missing name"))
+                .and_then(|n| store.load(&n))
+                .map(|s| json!({ "strategy": s })),
+            (Method::Post, "/api/strategies/save") => (|| -> Result<Value> {
+                #[derive(Deserialize)]
+                struct SaveReq {
+                    name: String,
+                    strategy: Value,
+                    #[serde(default)]
+                    overwrite: bool,
+                }
+                let r: SaveReq = serde_json::from_str(&body).context("bad save request")?;
+                store.save(&r.name, r.strategy, r.overwrite)
+            })(),
+            (Method::Post, "/api/strategies/delete") => (|| -> Result<Value> {
+                let r: Value = serde_json::from_str(&body).context("bad delete request")?;
+                store.delete(r["name"].as_str().ok_or_else(|| anyhow!("missing name"))?)?;
+                Ok(json!({ "ok": true }))
+            })(),
+            _ => {
+                let _ = req.respond(Response::from_string("not found").with_status_code(404));
+                continue;
+            }
+        };
+        let (code, v) = match res {
+            Ok(v) => (200, v),
+            Err(e) => (400, json!({ "error": format!("{e:#}") })),
+        };
+        let r = Response::from_string(v.to_string()).with_status_code(code).with_header(header("application/json"));
+        let _ = req.respond(r);
+    }
+    Ok(())
+}
+
+fn header(ct: &str) -> Header {
+    Header::from_bytes(&b"Content-Type"[..], ct.as_bytes()).expect("valid header")
+}
+
+fn query_param(q: &str, key: &str) -> Option<String> {
+    q.split('&').find_map(|kv| {
+        let (k, v) = kv.split_once('=')?;
+        (k == key).then(|| percent_decode(v))
+    })
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < b.len() => {
+                let hex = |c: u8| (c as char).to_digit(16);
+                match (hex(b[i + 1]), hex(b[i + 2])) {
+                    (Some(h), Some(l)) => {
+                        out.push((h * 16 + l) as u8);
+                        i += 2;
+                    }
+                    _ => out.push(b'%'),
+                }
+            }
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn bases(db: &Db, q: &str) -> Value {
+    let q = q.to_lowercase();
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for b in &db.bases {
+        if !b.released || !CRAFTABLE_DOMAINS.contains(&db.domains.name(b.domain)) {
+            continue;
+        }
+        if !b.name.to_lowercase().contains(&q) || !seen.insert(b.name.clone()) {
+            continue;
+        }
+        out.push((b.name.to_lowercase() != q, b.name.len(), json!({
+            "name": b.name, "item_class": b.item_class, "drop_level": b.drop_level,
+        })));
+    }
+    out.sort_by_key(|(not_exact, len, _)| (*not_exact, *len));
+    Value::Array(out.into_iter().take(40).map(|x| x.2).collect())
+}
+
+#[derive(Deserialize)]
+struct PoolReq {
+    base: String,
+    #[serde(default = "d86")]
+    ilvl: u32,
+    #[serde(default)]
+    influences: Vec<Influence>,
+}
+fn d86() -> u32 {
+    86
+}
+
+fn pool_info(db: &Db, body: &str) -> Result<Value> {
+    let r: PoolReq = serde_json::from_str(body).context("bad pool request")?;
+    let pool = Pool::build(db, &r.base, r.ilvl, &r.influences, Rules::default())?;
+    let base = &db.bases[pool.base];
+    let w = pool.weights(0);
+    let mut totals = [0u64; 2];
+    let mods: Vec<Value> = pool
+        .mods
+        .iter()
+        .enumerate()
+        .map(|(i, pm)| {
+            let d = &db.mods[pm.def as usize];
+            totals[(pm.affix == Affix::Suffix) as usize] += w[i] as u64;
+            json!({
+                "id": d.id,
+                "type": db.types.name(d.mod_type),
+                "groups": d.groups.iter().map(|&g| db.groups.name(g)).collect::<Vec<_>>(),
+                "affix": pm.affix,
+                "tier": pm.tier,
+                "tier_count": pm.tier_count,
+                "level": pm.level,
+                "weight": w[i],
+                "name": d.name,
+                "text": d.text,
+                "stats": pm.stats().iter().map(|s| json!({
+                    "id": db.stats.name(s.stat), "min": s.min, "max": s.max
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let magic_only = db.domains.name(base.domain) == "flask";
+    let infl: Vec<&str> = db
+        .influence_tags
+        .get(&base.item_class)
+        .map(|v| v.iter().map(|(i, _)| i.name()).collect())
+        .unwrap_or_default();
+    Ok(json!({
+        "base": { "name": base.name, "item_class": base.item_class, "drop_level": base.drop_level },
+        "ilvl": pool.ilvl,
+        // Flasks can only be magic (1 prefix / 1 suffix).
+        "magic_only": magic_only,
+        "max_prefix": if magic_only { 1 } else { pool.max_prefix },
+        "max_suffix": if magic_only { 1 } else { pool.max_suffix },
+        "influences_allowed": infl,
+        "totals": { "prefix": totals[0], "suffix": totals[1] },
+        "dyn_tags": pool.dyn_tags.iter().map(|&t| db.tags.name(t)).collect::<Vec<_>>(),
+        "mods": mods,
+    }))
+}
+
+#[derive(Deserialize)]
+struct SimReq {
+    strategy: StrategyFile,
+    runs: u64,
+    seed: Option<u64>,
+}
+
+fn sim(db: &Db, body: &str) -> Result<Value> {
+    let r: SimReq = serde_json::from_str(body).context("invalid strategy")?;
+    if r.runs == 0 || r.runs > 50_000_000 {
+        bail!("runs must be between 1 and 50,000,000");
+    }
+    let s = Strategy::compile(db, &r.strategy)?;
+    let seed = r.seed.unwrap_or_else(|| {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64)
+    });
+    let rep = craft_sim::simulate(&s, r.runs, seed);
+    let mut total_used = [0u64; craft_engine::currency::N_CURRENCY];
+    for e in rep.ends.values() {
+        for (a, b) in total_used.iter_mut().zip(e.used) {
+            *a += b;
+        }
+    }
+    let ends: Vec<Value> = rep
+        .ends
+        .iter()
+        .map(|(end, e)| {
+            let n = e.count.max(1) as f64;
+            let cur = |per: &dyn Fn(Currency) -> f64| -> Value {
+                Currency::ALL
+                    .iter()
+                    .filter(|c| total_used[c.index()] > 0)
+                    .map(|&c| (c.name().to_string(), json!(per(c))))
+                    .collect::<serde_json::Map<_, _>>()
+                    .into()
+            };
+            json!({
+                "label": s.describe_end(end),
+                "kind": if matches!(end, RunEnd::Outcome(_)) { "outcome" } else { "error" },
+                "count": e.count,
+                "pct": 100.0 * e.count as f64 / rep.runs as f64,
+                "cost_per": rep.cost_per(end),
+                "mean_cost": e.mean_cost(),
+                "p50": e.quantile(0.5), "p90": e.quantile(0.9), "p99": e.quantile(0.99),
+                "mean_currency": cur(&|c| e.mean_used(c)),
+                "currency_per_occurrence": cur(&|c| total_used[c.index()] as f64 / n),
+                "mean_steps": e.steps as f64 / n,
+                "mean_bases": 1.0 + e.restarts as f64 / n,
+                "sample": e.sample.as_ref().map(|it| item_block(db, &s.pool, it)),
+            })
+        })
+        .collect();
+    // Route usage per state: {state: {targets: [...], counts: [...]}}.
+    let mut edges = serde_json::Map::new();
+    let mut k = 0usize;
+    for (state, targets) in s.edge_layout() {
+        let counts: Vec<u64> = rep.edges[k..k + targets.len()].to_vec();
+        k += targets.len();
+        edges.insert(state, json!({ "targets": targets, "counts": counts }));
+    }
+    let secs = rep.elapsed.as_secs_f64();
+    Ok(json!({
+        "runs": rep.runs,
+        "seed": rep.seed.to_string(),
+        "elapsed_ms": secs * 1000.0,
+        "threads": rayon::current_num_threads(),
+        "runs_per_sec": rep.runs as f64 / secs.max(1e-9),
+        "has_prices": s.has_prices,
+        "warnings": s.warnings,
+        "edges": edges,
+        "ends": ends,
+    }))
+}
+
+#[derive(Deserialize)]
+struct CheckCondReq {
+    item: PoolReq,
+    cond: craft_engine::cond::Cond,
+    #[serde(default)]
+    defs: std::collections::HashMap<String, craft_engine::cond::Cond>,
+}
+
+/// Validate a condition against the item's mod pool (unknown types/ids/stats
+/// are errors; matchers that can't match anything are warnings).
+fn check_cond(db: &Db, body: &str) -> Result<Value> {
+    let r: CheckCondReq = serde_json::from_str(body).context("invalid condition")?;
+    let pool = Pool::build(db, &r.item.base, r.item.ilvl, &r.item.influences, Rules::default())?;
+    let mut cc = craft_engine::cond::CondCompiler::new(db, &pool, &r.defs);
+    cc.compile(&r.cond)?;
+    Ok(json!({ "warnings": cc.warnings }))
+}

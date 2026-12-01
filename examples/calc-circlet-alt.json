@@ -1,0 +1,9 @@
+{
+  "item": { "base": "Hubris Circlet", "ilvl": 86, "rarity": "magic" },
+  "action": "alteration",
+  "target": { "has": {
+    "type": "LocalEnergyShieldPercent", "tier": { "max": 1 },
+    "values": { "local_energy_shield_+%": { "min": 96 } }
+  } },
+  "prices": { "alteration": 0.08 }
+}
