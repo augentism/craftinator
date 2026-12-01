@@ -71,11 +71,10 @@ fn wiki_action(id: &str) -> Option<Action> {
                     return None;
                 }
                 Harvest::Augment(t)
-            } else if let Some(rest) = id.strip_prefix("Change").and_then(|r| r.strip_suffix("Resist")) {
+            } else {
+                let rest = id.strip_prefix("Change").and_then(|r| r.strip_suffix("Resist"))?;
                 let (a, b) = rest.split_once("To")?;
                 Harvest::Resist(elem(a)?, elem(b)?)
-            } else {
-                return None;
             }
         }
     };
