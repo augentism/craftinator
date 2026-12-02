@@ -1346,15 +1346,21 @@ function openCondEditor(cond, onSave, title) {
     body.scrollTop = scroll;
   };
   ctx.rerender = rerender;
+  const initial = JSON.stringify(root);
   const bg = h("div", { class: "modal-bg" });
   const close = () => bg.remove();
+  // Edits here are a draft until Save; don't drop them on a stray click.
+  const tryClose = () => {
+    if (JSON.stringify(root) !== initial && !confirm("Discard your changes to this condition?")) return;
+    close();
+  };
   const modal = h("div", { class: "modal" },
     h("div", { class: "modal-head" }, h("h3", {}, "Condition — " + title),
       h("button", { class: "ghost", onclick: () => { onSave(null); close(); } }, "Make unconditional (else)")),
     h("div", { style: "padding:0 14px" }, banner),
     body,
     h("div", { class: "modal-foot" },
-      h("button", { onclick: close }, "Cancel"),
+      h("button", { onclick: tryClose }, "Cancel"),
       h("button", { class: "primary", onclick: async () => {
         // A JSON edit may still be validating (the click blurred the field).
         await new Promise((r) => setTimeout(r, 0));
@@ -1363,7 +1369,7 @@ function openCondEditor(cond, onSave, title) {
         onSave(simplified); close();
       } }, "Save")));
   bg.append(modal);
-  bg.addEventListener("mousedown", (e) => { if (e.target === bg) close(); });
+  bg.addEventListener("mousedown", (e) => { if (e.target === bg) tryClose(); });
   document.body.append(bg);
   rerender();
 }
