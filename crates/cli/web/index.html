@@ -184,6 +184,7 @@ textarea.io { width: 100%; height: 50vh; font: 12px ui-monospace, monospace; }
   <header>
     <h1>craftinator</h1>
     <button id="btnTemplate" title="Start from a template">Templates…</button>
+    <button id="btnPlan" title="Write and rank recipes for &quot;at least N of these mods&quot; (alt/aug/regal/exalt, chaos, harvest) by exact EV">Plan…</button>
     <button id="btnNew">New</button>
     <button id="btnOpen" title="Browse saved strategies">Open…</button>
     <button id="btnImport">Import JSON</button>
@@ -1357,6 +1358,8 @@ function openCondEditor(cond, onSave, title) {
   };
   const modal = h("div", { class: "modal" },
     h("div", { class: "modal-head" }, h("h3", {}, "Condition — " + title),
+      h("button", { class: "ghost", title: "Write and rank recipes that reach this block's \"at least N of\" target",
+        onclick: () => { const c = firstCount(root); if (!c) { ctx.notify("Add an \"AT LEAST n of these\" block first.", "warn"); return; } openPlanner(clone(c)); } }, "Plan recipes…"),
       h("button", { class: "ghost", onclick: () => { onSave(null); close(); } }, "Make unconditional (else)")),
     h("div", { style: "padding:0 14px" }, banner),
     body,
@@ -1783,6 +1786,140 @@ async function openTemplates() {
   } catch (e) { list.innerHTML = ""; list.append(h("div", { class: "err" }, e.message)); }
 }
 $("#btnTemplate").onclick = openTemplates;
+// ------------------------------------------------------------------ recipe planner
+// "At least N of these mods" -> the usual recipes (alt/aug/regal/exalt, chaos, harvest)
+// written as strategies and ranked by exact EV on the server (`craftinator plan`).
+/** Every `count` block in the current strategy's transitions, with where it is used. */
+function countBlocksInStrategy() {
+  const found = [], seen = new Set();
+  const walk = (c, where) => {
+    if (!c || typeof c !== "object") return;
+    const k = Object.keys(c)[0];
+    if (k === "count") {
+      const key = JSON.stringify(c);
+      if (!seen.has(key)) { seen.add(key); found.push({ where, cond: c }); }
+    }
+    if (k === "all" || k === "any") c[k].forEach((x) => walk(x, where));
+    else if (k === "not") walk(c.not, where);
+    else if (k === "count") c.count.of.forEach((x) => walk(x, where));
+  };
+  for (const [name, st] of Object.entries(S.states))
+    (st.transitions || []).forEach((t) => walk(t.if, `${name} → ${t.goto}`));
+  return found;
+}
+function firstCount(c) {
+  if (!c || typeof c !== "object") return null;
+  const k = Object.keys(c)[0];
+  if (k === "count") return c;
+  if (k === "all" || k === "any") { for (const x of c[k]) { const f = firstCount(x); if (f) return f; } }
+  if (k === "not") return firstCount(c.not);
+  return null;
+}
+let LAST_PLAN_TARGET = null; // per base, kept while the page is open
+function openPlanner(initial) {
+  const blocks = countBlocksInStrategy();
+  const last = LAST_PLAN_TARGET && LAST_PLAN_TARGET.base === S.item.base ? LAST_PLAN_TARGET.cond : null;
+  let root = clone(initial || last || S.ui.planTarget || (blocks[0] && blocks[0].cond) || { count: { of: [{ has: {} }, { has: {} }], min: 2 } });
+  const banner = h("div", { class: "small", style: "min-height:16px" });
+  const ctx = {
+    pending: null, rerender: null,
+    notify: (text, kind) => { banner.className = "small " + (kind === "warn" ? "warn" : kind === "err" ? "err" : "muted"); banner.textContent = text; },
+  };
+  const targetBox = h("div");
+  const results = h("div", { class: "browse" });
+  const rerender = () => {
+    targetBox.innerHTML = "";
+    if (!POOL_IDX) targetBox.append(h("div", { class: "err" }, "Mod list not loaded: " + (poolErr || "check the base item.")));
+    targetBox.append(renderGroup(root, null, rerender, (v) => { root = v; }, ctx));
+    if (Object.keys(root)[0] !== "count") targetBox.append(h("div", { class: "warn small" }, "The target must be an \"AT LEAST n of these\" block."));
+  };
+  ctx.rerender = rerender;
+  const item = () => ({ base: S.item.base, ilvl: S.item.ilvl, influences: S.item.influences,
+    ...(S.item.enchant ? { enchant: S.item.enchant } : {}) });
+  const prices = () => {
+    const out = {};
+    for (const [k, v] of Object.entries({ ...((NINJA && NINJA.prices) || {}), ...S.prices })) if (v > 0) out[k] = v;
+    return out;
+  };
+  const run = async (btn) => {
+    await new Promise((r) => setTimeout(r, 0));
+    if (ctx.pending) await ctx.pending.catch(() => {});
+    LAST_PLAN_TARGET = { base: S.item.base, cond: clean(root) };
+    btn.disabled = true;
+    results.innerHTML = ""; results.append(h("div", { class: "muted small" }, h("span", { class: "spinner" }), " writing and pricing recipes…"));
+    try {
+      const r = await api("/api/plan", { item: item(), target: clean(root), prices: prices(), base_cost: S.base_cost || 0, max_steps: S.max_steps || 1000000 });
+      showPlan(r);
+    } catch (e) { results.innerHTML = ""; results.append(h("div", { class: "err" }, e.message)); }
+    finally { btn.disabled = false; }
+  };
+  const showPlan = (r) => {
+    results.innerHTML = "";
+    const unit = r.has_prices ? unitName() : "currency items";
+    results.append(h("div", { class: "muted small" },
+      `${r.variants.length} recipes, priced by exact EV in ${fmt(r.elapsed_ms, 0)} ms. Cost per finished item${r.has_prices ? ` in ${unit}, base cost included` : " (no prices: counting currency items)"}. ` +
+      "Load one to inspect, simulate or save it."));
+    const ok = r.variants.filter((v) => v.ok);
+    if (ok.length > 1 && ok[1].cost_per_success < ok[0].cost_per_success * 1.05)
+      results.append(h("div", { class: "warn small" }, `Close call: "${ok[1].title}" is within 5% of the recommendation. EV can be off by a few % on jewels; load both and run a simulation to be sure.`));
+    r.variants.forEach((v, i) => {
+      const use = () => {
+        if (!confirmDiscard()) return;
+        const strat = clone(v.strategy);
+        strat.prices = clone(S.prices);
+        if (S.base_cost > 0) strat.base_cost = S.base_cost;
+        strat.ui = { ...(strat.ui || {}), runs: S.ui.runs || 100000, planTarget: clean(root),
+          name: `${S.item.base} ${v.id}` };
+        delete strat.ui.template;
+        delete strat.ui.pos; // laid out by the editor
+        // Also close a condition editor this was opened from: it edits the old strategy.
+        document.querySelectorAll(".modal-bg").forEach((m) => m.remove());
+        load(strat); changed();
+      };
+      const cost = v.ok ? (r.has_prices ? costFmt(v.cost_per_success) : fmt(v.cost_per_success, 1)) : "–";
+      const used = v.ok ? Object.entries(v.used).map(([n, x]) => `${actionLabel(n)} ${x >= 100 ? fmt(x, 0) : fmt(x, 2)}`).join(" · ") : "";
+      const flags = [];
+      if (v.ok && v.success_pct < 99.9999) flags.push(`only ${fmt(v.success_pct, 2)}% of runs finish`);
+      if (v.ok && v.unpriced.length) flags.push(`no price: ${v.unpriced.map(actionLabel).join(", ")}`);
+      if (v.ok && v.approximate) flags.push("EV approximate (check with a simulation)");
+      results.append(h("div", { class: "brow" + (i === 0 && v.ok ? " current" : ""), ondblclick: v.ok ? use : null },
+        h("div", { class: "bname" },
+          h("div", {}, `${i + 1}. ${v.title}`, i === 0 && v.ok ? h("span", { class: "badge", style: "margin-left:8px" }, "RECOMMENDED") : null),
+          h("div", { class: "muted small", style: "white-space:normal" }, v.description),
+          v.ok ? h("div", { class: "small", style: "white-space:normal" }, used) : h("div", { class: "err small" }, v.error),
+          flags.length ? h("div", { class: "warn small", style: "white-space:normal" }, flags.join(" · ")) : null),
+        h("div", { style: "text-align:right;min-width:90px" },
+          h("div", { style: "font-weight:700;color:var(--accent);font-size:15px" }, cost),
+          h("div", { class: "muted small" }, v.ok ? (r.has_prices ? `${unit} / item` : "items / craft") : "")),
+        h("button", { class: i === 0 ? "primary" : "", disabled: !v.ok || null, onclick: use }, "Load")));
+    });
+  };
+  const bg = h("div", { class: "modal-bg" });
+  const close = () => bg.remove();
+  const findBtn = h("button", { class: "primary", onclick: (e) => run(e.target) }, "Find recipes");
+  const fromSel = blocks.length ? h("select", { onchange: (e) => { if (e.target.value !== "") { root = clone(blocks[+e.target.value].cond); rerender(); } } },
+    h("option", { value: "" }, "Copy a count block from this strategy…"),
+    blocks.map((b, i) => h("option", { value: i }, `${b.where}: ${summary(b.cond)}`.slice(0, 110)))) : null;
+  bg.append(h("div", { class: "modal" },
+    h("div", { class: "modal-head" }, h("h3", {}, "Plan a craft")),
+    h("div", { style: "padding:0 14px" }, banner),
+    h("div", { class: "modal-body" },
+      h("div", { class: "muted small", style: "white-space:normal" },
+        `For ${S.item.base} (item level ${S.item.ilvl}${S.item.enchant ? `, ${S.item.enchant}` : ""}${S.item.influences.length ? `, ${S.item.influences.join("/")}` : ""}${S.base_cost > 0 ? `, base ${costFmt(S.base_cost)} ${unitName()}` : ""}) — from the sidebar. ` +
+        "Set the mods you want and how many of them you need. The planner writes alt spam (with and without augment), " +
+        "regal (with and without a finishing exalt, scouring or using a fresh base on a miss), chaos spam and harvest reforge recipes, " +
+        "prices each with exact EV and recommends the cheapest."),
+      fromSel ? h("div", { class: "row", style: "margin-top:8px" }, fromSel) : null,
+      targetBox,
+      h("div", { class: "row", style: "margin-top:8px" }, findBtn),
+      results),
+    h("div", { class: "modal-foot" }, h("button", { onclick: close }, "Close"))));
+  bg.addEventListener("mousedown", (e) => { if (e.target === bg) close(); });
+  document.body.append(bg);
+  rerender();
+}
+$("#btnPlan").onclick = () => openPlanner();
+
 $("#btnNew").onclick = () => { if (confirmDiscard() && confirm("Start a new empty strategy?")) { load(blank()); changed(); } };
 
 // ------------------------------------------------------------------ saved strategies

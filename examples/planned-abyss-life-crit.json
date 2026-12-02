@@ -1,0 +1,574 @@
+{
+  "item": {
+    "base": "Murderous Eye Jewel",
+    "ilvl": 84,
+    "rarity": "normal"
+  },
+  "max_steps": 1000000,
+  "start": "transmute",
+  "states": {
+    "alt": {
+      "do": [
+        "alteration"
+      ],
+      "transitions": [
+        {
+          "goto": "regal",
+          "if": {
+            "count": {
+              "min": 2,
+              "of": [
+                {
+                  "has": {
+                    "tier": {
+                      "max": 2
+                    },
+                    "type": "AbyssJewelLife"
+                  }
+                },
+                {
+                  "has": {
+                    "id": "AbyssCriticalStrikeMultiplierJewel1"
+                  }
+                },
+                {
+                  "has": {
+                    "id": "AbyssAttackSpeedJewel1_"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "goto": "aug",
+          "if": {
+            "all": [
+              {
+                "count": {
+                  "min": 1,
+                  "of": [
+                    {
+                      "has": {
+                        "tier": {
+                          "max": 2
+                        },
+                        "type": "AbyssJewelLife"
+                      }
+                    },
+                    {
+                      "has": {
+                        "id": "AbyssCriticalStrikeMultiplierJewel1"
+                      }
+                    },
+                    {
+                      "has": {
+                        "id": "AbyssAttackSpeedJewel1_"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "rarity": "magic"
+              },
+              {
+                "any": [
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "tier": {
+                              "max": 2
+                            },
+                            "type": "AbyssJewelLife"
+                          }
+                        }
+                      },
+                      {
+                        "open_prefixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "id": "AbyssCriticalStrikeMultiplierJewel1"
+                          }
+                        }
+                      },
+                      {
+                        "open_suffixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "id": "AbyssAttackSpeedJewel1_"
+                          }
+                        }
+                      },
+                      {
+                        "open_suffixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "goto": "alt"
+        }
+      ]
+    },
+    "aug": {
+      "do": [
+        "augmentation"
+      ],
+      "transitions": [
+        {
+          "goto": "regal",
+          "if": {
+            "count": {
+              "min": 2,
+              "of": [
+                {
+                  "has": {
+                    "tier": {
+                      "max": 2
+                    },
+                    "type": "AbyssJewelLife"
+                  }
+                },
+                {
+                  "has": {
+                    "id": "AbyssCriticalStrikeMultiplierJewel1"
+                  }
+                },
+                {
+                  "has": {
+                    "id": "AbyssAttackSpeedJewel1_"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "goto": "alt"
+        }
+      ]
+    },
+    "done": {
+      "outcome": "success"
+    },
+    "exalt": {
+      "do": [
+        "exalted"
+      ],
+      "transitions": [
+        {
+          "goto": "done",
+          "if": {
+            "count": {
+              "min": 3,
+              "of": [
+                {
+                  "has": {
+                    "tier": {
+                      "max": 2
+                    },
+                    "type": "AbyssJewelLife"
+                  }
+                },
+                {
+                  "has": {
+                    "id": "AbyssCriticalStrikeMultiplierJewel1"
+                  }
+                },
+                {
+                  "has": {
+                    "id": "AbyssAttackSpeedJewel1_"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "goto": "exalt",
+          "if": {
+            "all": [
+              {
+                "count": {
+                  "min": 2,
+                  "of": [
+                    {
+                      "has": {
+                        "tier": {
+                          "max": 2
+                        },
+                        "type": "AbyssJewelLife"
+                      }
+                    },
+                    {
+                      "has": {
+                        "id": "AbyssCriticalStrikeMultiplierJewel1"
+                      }
+                    },
+                    {
+                      "has": {
+                        "id": "AbyssAttackSpeedJewel1_"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "any": [
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "tier": {
+                              "max": 2
+                            },
+                            "type": "AbyssJewelLife"
+                          }
+                        }
+                      },
+                      {
+                        "open_prefixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "id": "AbyssCriticalStrikeMultiplierJewel1"
+                          }
+                        }
+                      },
+                      {
+                        "open_suffixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "id": "AbyssAttackSpeedJewel1_"
+                          }
+                        }
+                      },
+                      {
+                        "open_suffixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "goto": "scour"
+        }
+      ]
+    },
+    "regal": {
+      "do": [
+        "regal"
+      ],
+      "transitions": [
+        {
+          "goto": "done",
+          "if": {
+            "count": {
+              "min": 3,
+              "of": [
+                {
+                  "has": {
+                    "tier": {
+                      "max": 2
+                    },
+                    "type": "AbyssJewelLife"
+                  }
+                },
+                {
+                  "has": {
+                    "id": "AbyssCriticalStrikeMultiplierJewel1"
+                  }
+                },
+                {
+                  "has": {
+                    "id": "AbyssAttackSpeedJewel1_"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "goto": "exalt",
+          "if": {
+            "all": [
+              {
+                "count": {
+                  "min": 2,
+                  "of": [
+                    {
+                      "has": {
+                        "tier": {
+                          "max": 2
+                        },
+                        "type": "AbyssJewelLife"
+                      }
+                    },
+                    {
+                      "has": {
+                        "id": "AbyssCriticalStrikeMultiplierJewel1"
+                      }
+                    },
+                    {
+                      "has": {
+                        "id": "AbyssAttackSpeedJewel1_"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "any": [
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "tier": {
+                              "max": 2
+                            },
+                            "type": "AbyssJewelLife"
+                          }
+                        }
+                      },
+                      {
+                        "open_prefixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "id": "AbyssCriticalStrikeMultiplierJewel1"
+                          }
+                        }
+                      },
+                      {
+                        "open_suffixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "id": "AbyssAttackSpeedJewel1_"
+                          }
+                        }
+                      },
+                      {
+                        "open_suffixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "goto": "scour"
+        }
+      ]
+    },
+    "scour": {
+      "do": [
+        "scouring"
+      ],
+      "transitions": [
+        {
+          "goto": "transmute"
+        }
+      ]
+    },
+    "transmute": {
+      "do": [
+        "transmutation"
+      ],
+      "transitions": [
+        {
+          "goto": "regal",
+          "if": {
+            "count": {
+              "min": 2,
+              "of": [
+                {
+                  "has": {
+                    "tier": {
+                      "max": 2
+                    },
+                    "type": "AbyssJewelLife"
+                  }
+                },
+                {
+                  "has": {
+                    "id": "AbyssCriticalStrikeMultiplierJewel1"
+                  }
+                },
+                {
+                  "has": {
+                    "id": "AbyssAttackSpeedJewel1_"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "goto": "aug",
+          "if": {
+            "all": [
+              {
+                "count": {
+                  "min": 1,
+                  "of": [
+                    {
+                      "has": {
+                        "tier": {
+                          "max": 2
+                        },
+                        "type": "AbyssJewelLife"
+                      }
+                    },
+                    {
+                      "has": {
+                        "id": "AbyssCriticalStrikeMultiplierJewel1"
+                      }
+                    },
+                    {
+                      "has": {
+                        "id": "AbyssAttackSpeedJewel1_"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "rarity": "magic"
+              },
+              {
+                "any": [
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "tier": {
+                              "max": 2
+                            },
+                            "type": "AbyssJewelLife"
+                          }
+                        }
+                      },
+                      {
+                        "open_prefixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "id": "AbyssCriticalStrikeMultiplierJewel1"
+                          }
+                        }
+                      },
+                      {
+                        "open_suffixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "id": "AbyssAttackSpeedJewel1_"
+                          }
+                        }
+                      },
+                      {
+                        "open_suffixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "goto": "alt"
+        }
+      ]
+    }
+  },
+  "ui": {
+    "template": {
+      "description": "Transmute, then alteration until the magic item has 2 of the target mods, augmenting when one is in and a missing one could fill the open side. Regal, exalting while only the last one is missing and it fits; if it still lacks 3 target mods, scour and start over.",
+      "title": "Murderous Eye Jewel: Alt + aug → regal + exalt, scour on miss"
+    }
+  }
+}

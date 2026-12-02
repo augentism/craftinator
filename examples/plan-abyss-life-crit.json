@@ -1,0 +1,6 @@
+{"item": {"base":"Murderous Eye Jewel","ilvl":84},
+ "base_cost": 2,
+ "target": {"count": {"min": 3, "of": [
+   {"has": {"type":"AbyssJewelLife","tier":{"max":2}}},
+   {"has": {"id":"AbyssCriticalStrikeMultiplierJewel1"}},
+   {"has": {"id":"AbyssAttackSpeedJewel1_"}}]}}}

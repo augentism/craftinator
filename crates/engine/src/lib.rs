@@ -10,6 +10,7 @@ pub mod currency;
 pub mod action;
 pub mod display;
 pub mod ev;
+pub mod plan;
 pub mod item;
 pub mod pool;
 pub mod rng;

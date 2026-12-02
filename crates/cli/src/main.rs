@@ -78,6 +78,22 @@ enum Cmd {
     },
     /// Exact expected values of a strategy (Markov chain analysis, no simulation).
     Ev { file: PathBuf },
+    /// Write and rank recipes (alt/aug/regal/exalt, chaos, harvest) for an "at least N
+    /// of these mods" target, by exact EV.
+    Plan {
+        /// Plan request: {"item": ..., "target": {"count": {"of": [...], "min": N}},
+        /// "prices": ..., "base_cost": ...}. Without prices, the cached poe.ninja prices are used.
+        file: PathBuf,
+        /// Write every recipe as a strategy file into this folder (<id>.json).
+        #[arg(long)]
+        out_dir: Option<PathBuf>,
+        /// Write the recommended (cheapest) recipe here.
+        #[arg(long)]
+        best: Option<PathBuf>,
+        /// Cached poe.ninja prices file (default: <data dir>/craftinator/poe-ninja-prices.json).
+        #[arg(long, env = "CRAFTINATOR_PRICES")]
+        prices_file: Option<PathBuf>,
+    },
     /// Convert a Craft of Exile simulator export into a strategy file.
     CoeImport {
         file: PathBuf,
@@ -156,6 +172,10 @@ fn main() -> Result<()> {
             cmd_calc(&load_db(&cli.data)?, &file, verify)
         }
         Cmd::Ev { file } => cmd_ev(&load_db(&cli.data)?, &file),
+        Cmd::Plan { file, out_dir, best, prices_file } => {
+            let store = prices::PriceStore::new(prices_file.unwrap_or_else(prices::default_path));
+            cmd_plan(&load_db(&cli.data)?, &file, out_dir.as_deref(), best.as_deref(), &store)
+        }
         Cmd::CoeImport { file, out } => {
             let db = load_db(&cli.data)?;
             let text = std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
@@ -442,4 +462,79 @@ fn cmd_ev(db: &Db, file: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn cmd_plan(
+    db: &Db,
+    file: &Path,
+    out_dir: Option<&Path>,
+    best: Option<&Path>,
+    store: &prices::PriceStore,
+) -> Result<()> {
+    use craft_engine::plan;
+    let text = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+    let mut req: plan::PlanRequest =
+        serde_json::from_str(&text).with_context(|| format!("parsing plan request {}", file.display()))?;
+    let explicit = !req.prices.is_empty();
+    if !explicit {
+        req.prices = prices::flat_prices(&store.load());
+        if req.prices.is_empty() {
+            eprintln!("note: no prices (none in the request, no cached poe.ninja prices): ranking by currency count");
+        } else {
+            eprintln!("using cached poe.ninja prices from {}", store.path().display());
+        }
+    }
+    let t = Instant::now();
+    let mut results = plan::evaluate_all(db, plan::variants(db, &req)?, &req.prices);
+    if explicit {
+        for (v, _) in &mut results {
+            v.strategy["prices"] = serde_json::json!(req.prices);
+        }
+    }
+    println!("{} recipes priced by exact EV in {:.2?}\n", results.len(), t.elapsed());
+    let unit = if req.prices.is_empty() { "currency" } else { "chaos" };
+    for (k, (v, e)) in results.iter().enumerate() {
+        match e {
+            Ok(e) => {
+                let used: Vec<String> = e.used.iter().map(|(n, x)| format!("{n} {}", fmt_count(*x))).collect();
+                println!(
+                    "{:>2}. {:<52} {:>12} {unit}/success{}{}",
+                    k + 1,
+                    v.title,
+                    fmt_count(e.cost_per_success),
+                    if e.success < 0.999_999 { format!("  ({:.2}% of runs succeed)", e.success * 100.0) } else { String::new() },
+                    if e.approximate { "  [approximate]" } else { "" },
+                );
+                println!("      {}", used.join(", "));
+                if !e.unpriced.is_empty() {
+                    println!("      unpriced: {}", e.unpriced.join(", "));
+                }
+            }
+            Err(err) => println!("{:>2}. {:<52} not priced: {err:#}", k + 1, v.title),
+        }
+    }
+    if let Some(dir) = out_dir {
+        std::fs::create_dir_all(dir)?;
+        for (v, _) in &results {
+            let p = dir.join(format!("{}.json", v.id));
+            std::fs::write(&p, serde_json::to_string_pretty(&v.strategy)?)?;
+        }
+        eprintln!("wrote {} strategies to {}", results.len(), dir.display());
+    }
+    if let Some(p) = best {
+        let (v, _) = results.iter().find(|(_, e)| e.is_ok()).ok_or_else(|| anyhow!("no recipe could be priced"))?;
+        std::fs::write(p, serde_json::to_string_pretty(&v.strategy)?)?;
+        eprintln!("wrote the recommended recipe ({}) to {}", v.title, p.display());
+    }
+    Ok(())
+}
+
+fn fmt_count(x: f64) -> String {
+    if x >= 100.0 {
+        format!("{x:.0}")
+    } else if x >= 1.0 {
+        format!("{x:.2}")
+    } else {
+        format!("{x:.4}")
+    }
 }

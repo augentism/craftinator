@@ -1,0 +1,314 @@
+{
+  "item": {
+    "base": "Cobalt Jewel",
+    "ilvl": 84,
+    "rarity": "normal"
+  },
+  "max_steps": 1000000,
+  "start": "transmute",
+  "states": {
+    "done": {
+      "outcome": "success"
+    },
+    "exalt": {
+      "do": [
+        "exalted"
+      ],
+      "transitions": [
+        {
+          "goto": "done",
+          "if": {
+            "count": {
+              "min": 3,
+              "of": [
+                {
+                  "has": {
+                    "id": "PercentIncreasedLifeJewel"
+                  }
+                },
+                {
+                  "has": {
+                    "id": "CriticalStrikeMultiplierJewel"
+                  }
+                },
+                {
+                  "has": {
+                    "id": "CriticalStrikeChanceJewel"
+                  }
+                },
+                {
+                  "has": {
+                    "id": "EnergyShieldJewel"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "goto": "exalt",
+          "if": {
+            "all": [
+              {
+                "count": {
+                  "min": 2,
+                  "of": [
+                    {
+                      "has": {
+                        "id": "PercentIncreasedLifeJewel"
+                      }
+                    },
+                    {
+                      "has": {
+                        "id": "CriticalStrikeMultiplierJewel"
+                      }
+                    },
+                    {
+                      "has": {
+                        "id": "CriticalStrikeChanceJewel"
+                      }
+                    },
+                    {
+                      "has": {
+                        "id": "EnergyShieldJewel"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "any": [
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "id": "PercentIncreasedLifeJewel"
+                          }
+                        }
+                      },
+                      {
+                        "open_prefixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "id": "CriticalStrikeMultiplierJewel"
+                          }
+                        }
+                      },
+                      {
+                        "open_suffixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "id": "CriticalStrikeChanceJewel"
+                          }
+                        }
+                      },
+                      {
+                        "open_suffixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "id": "EnergyShieldJewel"
+                          }
+                        }
+                      },
+                      {
+                        "open_prefixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "goto": "reforge"
+        }
+      ]
+    },
+    "reforge": {
+      "do": [
+        "harvest_reforge_life"
+      ],
+      "transitions": [
+        {
+          "goto": "done",
+          "if": {
+            "count": {
+              "min": 3,
+              "of": [
+                {
+                  "has": {
+                    "id": "PercentIncreasedLifeJewel"
+                  }
+                },
+                {
+                  "has": {
+                    "id": "CriticalStrikeMultiplierJewel"
+                  }
+                },
+                {
+                  "has": {
+                    "id": "CriticalStrikeChanceJewel"
+                  }
+                },
+                {
+                  "has": {
+                    "id": "EnergyShieldJewel"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "goto": "exalt",
+          "if": {
+            "all": [
+              {
+                "count": {
+                  "min": 2,
+                  "of": [
+                    {
+                      "has": {
+                        "id": "PercentIncreasedLifeJewel"
+                      }
+                    },
+                    {
+                      "has": {
+                        "id": "CriticalStrikeMultiplierJewel"
+                      }
+                    },
+                    {
+                      "has": {
+                        "id": "CriticalStrikeChanceJewel"
+                      }
+                    },
+                    {
+                      "has": {
+                        "id": "EnergyShieldJewel"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "any": [
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "id": "PercentIncreasedLifeJewel"
+                          }
+                        }
+                      },
+                      {
+                        "open_prefixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "id": "CriticalStrikeMultiplierJewel"
+                          }
+                        }
+                      },
+                      {
+                        "open_suffixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "id": "CriticalStrikeChanceJewel"
+                          }
+                        }
+                      },
+                      {
+                        "open_suffixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "id": "EnergyShieldJewel"
+                          }
+                        }
+                      },
+                      {
+                        "open_prefixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "goto": "reforge"
+        }
+      ]
+    },
+    "transmute": {
+      "do": [
+        "transmutation"
+      ],
+      "transitions": [
+        {
+          "goto": "reforge"
+        }
+      ]
+    }
+  },
+  "ui": {
+    "template": {
+      "description": "Transmute, then reforge life until 3 target mods, exalting while only the last one is missing and it fits.",
+      "title": "Cobalt Jewel: Reforge Life spam + exalt"
+    }
+  }
+}

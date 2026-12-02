@@ -1,0 +1,357 @@
+{
+  "item": {
+    "base": "Large Cluster Jewel",
+    "enchant": "affliction_spell_damage",
+    "ilvl": 84,
+    "rarity": "normal"
+  },
+  "max_steps": 1000000,
+  "start": "transmute",
+  "states": {
+    "alt": {
+      "do": [
+        "alteration"
+      ],
+      "transitions": [
+        {
+          "goto": "done",
+          "if": {
+            "count": {
+              "min": 2,
+              "of": [
+                {
+                  "has": {
+                    "affix": "prefix",
+                    "tier": {
+                      "max": 1
+                    },
+                    "type": "AfflictionJewelSmallPassivesGrantLife"
+                  }
+                },
+                {
+                  "has": {
+                    "affix": "suffix",
+                    "type": "AfflictionJewelSmallPassivesGrantStr"
+                  }
+                },
+                {
+                  "has": {
+                    "affix": "prefix",
+                    "tier": {
+                      "max": 1
+                    },
+                    "type": "AfflictionJewelSmallPassivesHaveIncreasedEffect"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "goto": "aug",
+          "if": {
+            "all": [
+              {
+                "count": {
+                  "min": 1,
+                  "of": [
+                    {
+                      "has": {
+                        "affix": "prefix",
+                        "tier": {
+                          "max": 1
+                        },
+                        "type": "AfflictionJewelSmallPassivesGrantLife"
+                      }
+                    },
+                    {
+                      "has": {
+                        "affix": "suffix",
+                        "type": "AfflictionJewelSmallPassivesGrantStr"
+                      }
+                    },
+                    {
+                      "has": {
+                        "affix": "prefix",
+                        "tier": {
+                          "max": 1
+                        },
+                        "type": "AfflictionJewelSmallPassivesHaveIncreasedEffect"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "rarity": "magic"
+              },
+              {
+                "any": [
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "affix": "prefix",
+                            "tier": {
+                              "max": 1
+                            },
+                            "type": "AfflictionJewelSmallPassivesGrantLife"
+                          }
+                        }
+                      },
+                      {
+                        "open_prefixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "affix": "suffix",
+                            "type": "AfflictionJewelSmallPassivesGrantStr"
+                          }
+                        }
+                      },
+                      {
+                        "open_suffixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "affix": "prefix",
+                            "tier": {
+                              "max": 1
+                            },
+                            "type": "AfflictionJewelSmallPassivesHaveIncreasedEffect"
+                          }
+                        }
+                      },
+                      {
+                        "open_prefixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "goto": "alt"
+        }
+      ]
+    },
+    "aug": {
+      "do": [
+        "augmentation"
+      ],
+      "transitions": [
+        {
+          "goto": "done",
+          "if": {
+            "count": {
+              "min": 2,
+              "of": [
+                {
+                  "has": {
+                    "affix": "prefix",
+                    "tier": {
+                      "max": 1
+                    },
+                    "type": "AfflictionJewelSmallPassivesGrantLife"
+                  }
+                },
+                {
+                  "has": {
+                    "affix": "suffix",
+                    "type": "AfflictionJewelSmallPassivesGrantStr"
+                  }
+                },
+                {
+                  "has": {
+                    "affix": "prefix",
+                    "tier": {
+                      "max": 1
+                    },
+                    "type": "AfflictionJewelSmallPassivesHaveIncreasedEffect"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "goto": "alt"
+        }
+      ]
+    },
+    "done": {
+      "outcome": "success"
+    },
+    "transmute": {
+      "do": [
+        "transmutation"
+      ],
+      "transitions": [
+        {
+          "goto": "done",
+          "if": {
+            "count": {
+              "min": 2,
+              "of": [
+                {
+                  "has": {
+                    "affix": "prefix",
+                    "tier": {
+                      "max": 1
+                    },
+                    "type": "AfflictionJewelSmallPassivesGrantLife"
+                  }
+                },
+                {
+                  "has": {
+                    "affix": "suffix",
+                    "type": "AfflictionJewelSmallPassivesGrantStr"
+                  }
+                },
+                {
+                  "has": {
+                    "affix": "prefix",
+                    "tier": {
+                      "max": 1
+                    },
+                    "type": "AfflictionJewelSmallPassivesHaveIncreasedEffect"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "goto": "aug",
+          "if": {
+            "all": [
+              {
+                "count": {
+                  "min": 1,
+                  "of": [
+                    {
+                      "has": {
+                        "affix": "prefix",
+                        "tier": {
+                          "max": 1
+                        },
+                        "type": "AfflictionJewelSmallPassivesGrantLife"
+                      }
+                    },
+                    {
+                      "has": {
+                        "affix": "suffix",
+                        "type": "AfflictionJewelSmallPassivesGrantStr"
+                      }
+                    },
+                    {
+                      "has": {
+                        "affix": "prefix",
+                        "tier": {
+                          "max": 1
+                        },
+                        "type": "AfflictionJewelSmallPassivesHaveIncreasedEffect"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "rarity": "magic"
+              },
+              {
+                "any": [
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "affix": "prefix",
+                            "tier": {
+                              "max": 1
+                            },
+                            "type": "AfflictionJewelSmallPassivesGrantLife"
+                          }
+                        }
+                      },
+                      {
+                        "open_prefixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "affix": "suffix",
+                            "type": "AfflictionJewelSmallPassivesGrantStr"
+                          }
+                        }
+                      },
+                      {
+                        "open_suffixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "all": [
+                      {
+                        "not": {
+                          "has": {
+                            "affix": "prefix",
+                            "tier": {
+                              "max": 1
+                            },
+                            "type": "AfflictionJewelSmallPassivesHaveIncreasedEffect"
+                          }
+                        }
+                      },
+                      {
+                        "open_prefixes": {
+                          "min": 1
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "goto": "alt"
+        }
+      ]
+    }
+  },
+  "ui": {
+    "template": {
+      "description": "Transmute, then alteration until the magic item has 2 of the target mods, augmenting when one is in and a missing one could fill the open side.",
+      "title": "Large Cluster Jewel: Alt + aug"
+    }
+  }
+}

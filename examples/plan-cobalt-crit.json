@@ -1,0 +1,7 @@
+{"item": {"base":"Cobalt Jewel","ilvl":84},
+ "base_cost": 1,
+ "target": {"count": {"min": 3, "of": [
+   {"has": {"id":"PercentIncreasedLifeJewel"}},
+   {"has": {"id":"CriticalStrikeMultiplierJewel"}},
+   {"has": {"id":"CriticalStrikeChanceJewel"}},
+   {"has": {"id":"EnergyShieldJewel"}}]}}}

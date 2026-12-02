@@ -38,6 +38,7 @@ Update with `git -C repoe pull`. Override the location with `--data DIR` or `CRA
 | `serve [--addr 127.0.0.1:7878]` | web UI: flowchart strategy editor with affix autocomplete; runs sims on all cores |
 | `coe-import FILE [-o OUT]` | convert a Craft of Exile simulator export into a strategy file |
 | `ev FILE` | exact expected values of a whole strategy (Markov chain analysis, no simulation) |
+| `plan FILE [--best OUT] [--out-dir DIR]` | write the usual recipes for "at least N of these mods" and rank them by exact EV (see [Recipe planner](#recipe-planner)) |
 
 ## Web UI
 
@@ -372,6 +373,37 @@ expected visits to every node.
 A regression test checks the results against Monte Carlo on the example strategies. It is
 marked approximate under the same conditions as `calc`. It refuses strategies whose chain
 would exceed 3000 item states, and summed-stat conditions; use Run simulation for those.
+
+## Recipe planner
+
+**Plan…** in the UI (or **Plan recipes…** in a condition editor that has an
+"AT LEAST n of these" block) writes the usual recipes for a target and ranks them by exact
+EV. The command-line version is `craftinator plan`. A target is a count block: at least N of
+some mod requirements, on the sidebar's base, item level, enchant and influences. The
+planner writes these recipes:
+
+| family | recipes |
+| --- | --- |
+| alteration | transmute, then alt until the magic item holds min(N, 2) targets, with and without augmenting (only when a missing target fits the open side). For more targets than a magic item holds: regal, with and without exalting the last missing target, and on a miss either scour or start on a fresh base. |
+| chaos | alchemy, then chaos until done, with and without exalting the last missing target |
+| harvest | transmute, then Reforge `<type>` until done, for every harvest type a target mod has, with and without the exalt |
+
+Each recipe is an ordinary strategy. Ranking uses current prices (poe.ninja plus your
+overrides) and includes the base cost. **Load** puts a recipe in the editor, where you can
+simulate it, change it and save it. Generated recipes don't embed market prices.
+
+`examples/plan-*.json` are requests and `examples/planned-*.json` the recipes they
+recommended (also under Templates):
+
+```
+craftinator plan examples/plan-cobalt-crit.json --best best.json --out-dir recipes/
+```
+
+EV is approximate on most jewels: tags that mods add re-weight later picks, and unrelated
+mods are pooled. `tests/plan.rs` checks EV against simulation on the top recipes, which
+agree within about 2.5%. When two recipes are within 5%, the UI says to simulate both.
+This is the start of an optimizer: it ranks fixed recipe shapes. It doesn't yet search for
+the best policy.
 
 ## How `calc` works
 

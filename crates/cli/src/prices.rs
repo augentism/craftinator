@@ -125,6 +125,14 @@ fn url_encode(s: &str) -> String {
         .collect()
 }
 
+/// The `prices` map (action name -> chaos) of a cached price file, positive entries only.
+pub fn flat_prices(v: &Value) -> std::collections::HashMap<String, f64> {
+    v["prices"]
+        .as_object()
+        .map(|o| o.iter().filter_map(|(k, x)| Some((k.clone(), x.as_f64()?)).filter(|p| p.1 > 0.0)).collect())
+        .unwrap_or_default()
+}
+
 pub struct PriceStore {
     path: PathBuf,
 }

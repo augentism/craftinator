@@ -14,7 +14,7 @@ use tiny_http::{Header, Method, Response, Server};
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
 /// Starter strategies shown in the UI's template picker (also usable with `sim`).
-pub const TEMPLATES: [(&str, &str); 10] = [
+pub const TEMPLATES: [(&str, &str); 13] = [
     ("flask-alt-aug", include_str!("../../../examples/flask-alt-aug.json")),
     ("flask-alt-spam", include_str!("../../../examples/flask-alt-spam.json")),
     ("helmet-alt-regal", include_str!("../../../examples/helmet-alt-regal.json")),
@@ -25,6 +25,9 @@ pub const TEMPLATES: [(&str, &str); 10] = [
     ("bench-lock-chaos-ring", include_str!("../../../examples/bench-lock-chaos-ring.json")),
     ("essence-spam-ring", include_str!("../../../examples/essence-spam-ring.json")),
     ("fossil-ring", include_str!("../../../examples/fossil-ring.json")),
+    ("planned-cluster-life-str", include_str!("../../../examples/planned-cluster-life-str.json")),
+    ("planned-cobalt-crit", include_str!("../../../examples/planned-cobalt-crit.json")),
+    ("planned-abyss-life-crit", include_str!("../../../examples/planned-abyss-life-crit.json")),
 ];
 
 fn templates() -> Result<Value> {
@@ -142,6 +145,7 @@ pub fn serve(
                 Ok(json!({ "ok": true }))
             }
             (Method::Post, "/api/ev") => guarded(|| ev(db, &body)),
+            (Method::Post, "/api/plan") => guarded(|| plan(db, &body)),
             (Method::Post, "/api/check_cond") => guarded(|| check_cond(db, &body)),
             (Method::Post, "/api/import_coe") => (|| -> Result<Value> {
                 let v: Value = serde_json::from_str(&body).context("not valid JSON")?;
@@ -523,6 +527,48 @@ fn ev(db: &Db, body: &str) -> Result<Value> {
         "mean_bases": 1.0 + rep.restarts,
         "ends": ends,
         "edges": edges,
+    }))
+}
+
+/// Write and rank recipes for an "at least N of" target (see `craft_engine::plan`).
+fn plan(db: &Db, body: &str) -> Result<Value> {
+    use craft_engine::plan;
+    let req: plan::PlanRequest = serde_json::from_str(body).context("invalid plan request")?;
+    let t0 = std::time::Instant::now();
+    let results = plan::evaluate_all(db, plan::variants(db, &req)?, &req.prices);
+    let out: Vec<Value> = results
+        .into_iter()
+        .map(|(v, e)| {
+            let mut j = json!({
+                "id": v.id,
+                "family": v.family,
+                "title": v.title,
+                "description": v.description,
+                "strategy": v.strategy,
+            });
+            match e {
+                Ok(e) => {
+                    j["ok"] = json!(true);
+                    j["cost_per_success"] = json!(e.cost_per_success);
+                    j["success_pct"] = json!(100.0 * e.success);
+                    j["used"] = Value::Object(e.used.into_iter().map(|(n, x)| (n, json!(x))).collect());
+                    j["mean_bases"] = json!(e.mean_bases);
+                    j["unpriced"] = json!(e.unpriced);
+                    j["approximate"] = json!(e.approximate);
+                    j["notes"] = json!(e.notes);
+                }
+                Err(err) => {
+                    j["ok"] = json!(false);
+                    j["error"] = json!(format!("{err:#}"));
+                }
+            }
+            j
+        })
+        .collect();
+    Ok(json!({
+        "elapsed_ms": t0.elapsed().as_secs_f64() * 1000.0,
+        "has_prices": !req.prices.is_empty(),
+        "variants": out,
     }))
 }
 

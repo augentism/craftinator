@@ -1,0 +1,6 @@
+{"item": {"base":"Large Cluster Jewel","enchant":"affliction_spell_damage","ilvl":84},
+ "base_cost": 70,
+ "target": {"count": {"min": 2, "of": [
+   {"has": {"affix":"prefix","tier":{"max":1},"type":"AfflictionJewelSmallPassivesGrantLife"}},
+   {"has": {"affix":"suffix","type":"AfflictionJewelSmallPassivesGrantStr"}},
+   {"has": {"affix":"prefix","tier":{"max":1},"type":"AfflictionJewelSmallPassivesHaveIncreasedEffect"}}]}}}
