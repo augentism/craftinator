@@ -516,3 +516,28 @@ fn dominance_upgrade_of_a_fractured_mod_is_a_fresh_mod() {
     }
     assert!(upgraded_hypo > 800, "{upgraded_hypo}");
 }
+
+#[test]
+fn abyss_jewel_weapon_conditions_exclude_each_other() {
+    // Abyss jewels have 13 dynamic tags (weapon conditions). Following the game data
+    // (not Craft of Exile, which uses flat weights here): a "while dual wielding" spell
+    // mod has weight 250 on a caster abyss jewel, 700 once another dual-wielding mod is
+    // present, and 0 next to a two-handed one.
+    let Some(db) = db() else { return };
+    let weight_with = |mods: &[&str]| {
+        let mods: Vec<String> = mods.iter().map(|m| format!(r#"{{"id":"{m}"}}"#)).collect();
+        let json = format!(
+            r#"{{"item":{{"base":"Hypnotic Eye Jewel","ilvl":84,"rarity":"rare","mods":[{}]}},
+                "start":"a","states":{{"a":{{"do":["chaos"],"transitions":[{{"goto":"end"}}]}},"end":{{"outcome":"x"}}}}}}"#,
+            mods.join(",")
+        );
+        let s = Strategy::from_json(&db, &json).unwrap();
+        let j = (0..s.pool.mods.len())
+            .find(|&j| s.pool.def(&db, j as u16).id == "AbyssSpellAddedFireDamageWhileDualWieldingJewel1")
+            .unwrap();
+        s.pool.weights(s.start_item.mask)[j]
+    };
+    assert_eq!(weight_with(&[]), 250);
+    assert_eq!(weight_with(&["AbyssDamageOverTimeWhileDualWieldingJewel1"]), 700);
+    assert_eq!(weight_with(&["AbyssDamageOverTimeWhileWieldingTwoHandedWeaponJewel1"]), 0);
+}

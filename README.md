@@ -409,6 +409,14 @@ its README. `crates/sim/tests/oracle.rs` pins the rates Craft of Exile reported 
 `examples/coe-beta-*-export.json` crafts (cluster harvest, bench and meta-crafts, essences,
 fossils), so `cargo test` catches drift from it.
 
+**Known difference: abyss jewels.** Their weapon-condition mods ("while dual wielding",
+"while wielding a two-handed weapon", "with bow attacks", …) add tags that change other mods'
+spawn weights. For example, on a Hypnotic Eye Jewel a "while dual wielding" spell mod has weight
+250 normally, 700 next to another dual-wielding mod, and 0 next to a two-handed one. We follow
+the game data. Craft of Exile uses flat weights, so it can roll conflicting conditions together.
+On `examples/coe-beta-abyss-export.json` (chaos until a dual-wield spell mod) that makes us about
+2.5% slower than Craft of Exile; with these tags turned off we match it.
+
 Scouring an item that has fractured mods keeps its rarity.
 
 ## Layout

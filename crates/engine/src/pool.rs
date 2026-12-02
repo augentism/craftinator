@@ -11,7 +11,10 @@ pub const MAX_STATS: usize = 4;
 pub const MAX_MOD_GROUPS: usize = 4;
 const GROUP_WORDS: usize = 8;
 pub const MAX_GROUPS: usize = GROUP_WORDS * 64;
-pub const MAX_DYN_TAGS: usize = 10;
+/// Item tag masks are `u16`.
+pub const MAX_DYN_TAGS: usize = 16;
+/// Most distinct dynamic-tag combinations an item can reach (rows of the weight tables).
+const MAX_MASK_ROWS: usize = 4096;
 
 /// Bitset over pool-local mod group ids.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Debug)]
@@ -107,9 +110,11 @@ pub struct Pool {
     pub influences: Vec<Influence>,
     pub dyn_tags: Vec<u32>,
     pub mods: Vec<PoolMod>,
-    /// Flattened `[mask][mod]` weight table.
+    /// Dynamic-tag mask -> row of the weight tables (`u16::MAX`: unreachable).
+    mask_row: Vec<u16>,
+    /// Flattened `[row][mod]` weight table, one row per reachable tag mask.
     weights: Vec<u32>,
-    /// Rollable mods grouped for fast picking, and `[mask][run]` total weights.
+    /// Rollable mods grouped for fast picking, and `[row][run]` total weights.
     pub runs: Vec<ModRun>,
     run_weights: Vec<u64>,
     /// Pool-local group id -> `Db::groups` id.
@@ -215,7 +220,43 @@ impl Pool {
         if dyn_tags.len() > MAX_DYN_TAGS {
             bail!("too many dynamic tags ({}) for {}", dyn_tags.len(), base.name);
         }
-        let n_masks = 1usize << dyn_tags.len();
+        // Tag combinations an item can actually have: unions of what mods add (any mod,
+        // bench and essence ones included). Usually far fewer than 2^tags, e.g. abyss
+        // jewels' 13 weapon tags come in a few dozen combinations; the weight tables get
+        // one row per reachable combination.
+        let adds_mask = |m: &ModDef| {
+            m.adds_tags
+                .iter()
+                .filter_map(|t| dyn_tags.iter().position(|d| d == t))
+                .fold(0u16, |acc, b| acc | 1 << b)
+        };
+        let distinct: Vec<u16> = {
+            let set: HashSet<u16> = db.mods.iter().map(adds_mask).filter(|&a| a != 0).collect();
+            let mut v: Vec<u16> = set.into_iter().collect();
+            v.sort_unstable();
+            v
+        };
+        let mut row_masks: Vec<u16> = vec![0];
+        let mut seen: HashSet<u16> = HashSet::from([0]);
+        let mut k = 0;
+        while k < row_masks.len() {
+            let m = row_masks[k];
+            k += 1;
+            for &a in &distinct {
+                if seen.insert(m | a) {
+                    row_masks.push(m | a);
+                }
+            }
+            if row_masks.len() > MAX_MASK_ROWS {
+                bail!("too many dynamic tag combinations for {}", base.name);
+            }
+        }
+        row_masks.sort_unstable();
+        let mut mask_row = vec![u16::MAX; 1usize << dyn_tags.len()];
+        for (r, &m) in row_masks.iter().enumerate() {
+            mask_row[m as usize] = r as u16;
+        }
+        let n_rows = row_masks.len();
 
         let weight_of = |m: &ModDef, mask: usize| -> u32 {
             let has = |t: u32| {
@@ -233,7 +274,7 @@ impl Pool {
         let mut kept: Vec<(u32, Vec<u32>)> = Vec::new();
         for &i in &cands {
             let m = &db.mods[i as usize];
-            let ws: Vec<u32> = (0..n_masks).map(|k| weight_of(m, k)).collect();
+            let ws: Vec<u32> = row_masks.iter().map(|&k| weight_of(m, k as usize)).collect();
             if ws.iter().any(|&w| w > 0) {
                 kept.push((i, ws));
             }
@@ -362,7 +403,7 @@ impl Pool {
         // elevated) follow, so mod rolls only scan `mods[..n_rollable]`.
         let n_rollable = kept.len();
         for &i in &extra {
-            kept.push((i, vec![0; n_masks]));
+            kept.push((i, vec![0; n_rows]));
             avail_of.insert(i, tier_of[&i]);
         }
         if kept.len() > u16::MAX as usize {
@@ -392,12 +433,7 @@ impl Pool {
             for (k, s) in m.stats.iter().enumerate() {
                 stats[k] = StatRoll { stat: s.stat, min: implicit.scale(s.min, m.affix), max: implicit.scale(s.max, m.affix) };
             }
-            let mut adds = 0u16;
-            for t in &m.adds_tags {
-                if let Some(b) = dyn_tags.iter().position(|d| d == t) {
-                    adds |= 1 << b;
-                }
-            }
+            let adds = adds_mask(m);
             let (tier, tier_count) = tier_of[i];
             mods.push(PoolMod {
                 def: *i,
@@ -431,10 +467,10 @@ impl Pool {
         }
 
         let n = kept.len();
-        let mut weights = vec![0u32; n_masks * n];
+        let mut weights = vec![0u32; n_rows * n];
         for (j, (_, ws)) in kept.iter().enumerate() {
-            for (mask, &w) in ws.iter().enumerate() {
-                weights[mask * n + j] = w;
+            for (row, &w) in ws.iter().enumerate() {
+                weights[row * n + j] = w;
             }
         }
         // Runs of consecutive rollable mods sharing everything eligibility depends on
@@ -453,11 +489,11 @@ impl Pool {
                 runs.push(ModRun { start: j as u16, end: j as u16 + 1 });
             }
         }
-        let mut run_weights = vec![0u64; n_masks * runs.len()];
-        for mask in 0..n_masks {
+        let mut run_weights = vec![0u64; n_rows * runs.len()];
+        for row in 0..n_rows {
             for (k, r) in runs.iter().enumerate() {
-                run_weights[mask * runs.len() + k] =
-                    (r.start..r.end).map(|j| weights[mask * n + j as usize] as u64).sum();
+                run_weights[row * runs.len() + k] =
+                    (r.start..r.end).map(|j| weights[row * n + j as usize] as u64).sum();
             }
         }
         let by_def: HashMap<u32, u16> = mods.iter().enumerate().map(|(j, pm)| (pm.def, j as u16)).collect();
@@ -501,6 +537,7 @@ impl Pool {
             ilvl,
             influences: influences.to_vec(),
             dyn_tags,
+            mask_row,
             mods,
             weights,
             runs,
@@ -535,7 +572,7 @@ impl Pool {
     #[inline]
     pub fn weights(&self, mask: u16) -> &[u32] {
         let n = self.mods.len();
-        let s = mask as usize * n;
+        let s = self.mask_row[mask as usize] as usize * n;
         &self.weights[s..s + n]
     }
 
@@ -543,7 +580,7 @@ impl Pool {
     #[inline]
     pub fn run_weights(&self, mask: u16) -> &[u64] {
         let n = self.runs.len();
-        let s = mask as usize * n;
+        let s = self.mask_row[mask as usize] as usize * n;
         &self.run_weights[s..s + n]
     }
 
