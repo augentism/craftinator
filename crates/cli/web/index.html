@@ -1294,7 +1294,8 @@ function jsonBox(get, set, ctx, rows = 8) {
     try { parsed = JSON.parse(ta.value); validateCond(parsed); }
     catch (e) { revert(e.message); return Promise.resolve(); }
     msg.className = "small muted"; msg.innerHTML = "<span class='spinner'></span> checking against the mod pool…";
-    const p = api("/api/check_cond", { item: { base: S.item.base, ilvl: S.item.ilvl, influences: S.item.influences },
+    const p = api("/api/check_cond", { item: { base: S.item.base, ilvl: S.item.ilvl, influences: S.item.influences,
+        ...(S.item.enchant ? { enchant: S.item.enchant } : {}) },
       cond: parsed, defs: S.defs })
       .then((r) => {
         set(parsed);
